@@ -200,8 +200,11 @@
   border-top: 1px solid var(--line);
   background: var(--panel);
   padding: 8px 12px;
-  overflow: auto;
+  overflow: hidden;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .results.empty {
@@ -406,4 +409,117 @@
 
 button.danger {
   color: var(--error);
+}
+
+/* ---------------------------------------------------------------- data grid */
+
+.sql {
+  margin-left: auto;
+  position: relative;
+}
+
+.sql summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.sql pre {
+  position: absolute;
+  right: 0;
+  bottom: 1.6em;
+  z-index: 10;
+  max-width: 70vw;
+  max-height: 50vh;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+  font-size: 12px;
+}
+
+.grid-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  font-weight: normal;
+}
+
+.grid th,
+.grid td {
+  padding: 3px 10px;
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid tbody tr:nth-child(even) td {
+  background: #fafbfc;
+}
+
+.grid .rownum {
+  color: var(--muted);
+  text-align: right;
+}
+
+.col-head {
+  display: flex;
+  flex-direction: column;
+  min-width: 90px;
+}
+
+.col-name {
+  font-weight: 600;
+}
+
+.col-type,
+.col-profile {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.col-empty {
+  color: var(--warning);
+}
+
+.col-range {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-num {
+  display: block;
+  text-align: right;
+}
+
+.cell-null {
+  color: var(--blocked);
+  font-style: italic;
+}
+
+.grid-empty {
+  padding: 8px;
 }

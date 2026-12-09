@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.api.routes import EXAMPLE_WORKFLOW
 from app.demo_data import generate, write_duckdb
+from app.engine.workflow import load_workflow_file
 from app.main import create_app
 from app.settings import Settings
 
@@ -340,3 +341,19 @@ def test_listing_shows_unreadable_files(client: TestClient, settings: Settings) 
     response = client.get("/api/workflows/broken")
     assert response.status_code == 422
     assert "invalid YAML" in response.json()["detail"]["issues"][0]["message"]
+
+
+def test_demo_workflow_in_repo_runs(client: TestClient) -> None:
+    """workflows/revenue-by-region.yaml (the roadmap demo) loads, is valid and runs."""
+    repo_workflows = Path(__file__).resolve().parents[2] / "workflows"
+    workflow = load_workflow_file(repo_workflows, "revenue-by-region")
+    body = workflow.model_dump(mode="json", exclude_none=True)
+    response = client.post("/api/run", json={"workflow": body})
+    assert response.status_code == 200
+    plan = response.json()
+    assert plan["ok"], plan["issues"]
+    ranked = plan["steps"]["ranked"]["outputs"]["out"]["result"]
+    assert ranked["error"] is None
+    assert [c["name"] for c in ranked["columns"]] == ["region", "revenue", "orders"]
+    revenue = [row[1] for row in ranked["rows"]]
+    assert revenue == sorted(revenue, reverse=True)

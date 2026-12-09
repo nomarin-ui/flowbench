@@ -1,4 +1,5 @@
 import type { PlanOut } from './api.ts'
+import { DataGrid } from './DataGrid.tsx'
 import type { Preview } from './usePreviews.ts'
 import { PORT_LABELS, toolInfo, type Workflow } from './workflow.ts'
 
@@ -55,7 +56,17 @@ export function ResultPanel({
           </div>
         )}
         {result && result.row_count !== null && (
-          <span className="muted">{result.row_count.toLocaleString()} rows</span>
+          <span className="muted">
+            {result.row_count.toLocaleString()} rows
+            {result.truncated && ` · showing the first ${result.rows.length.toLocaleString()}`}
+            {` · ${result.columns.length} columns`}
+          </span>
+        )}
+        {result?.sql && (
+          <details className="sql">
+            <summary>SQL</summary>
+            <pre>{result.sql}</pre>
+          </details>
         )}
       </header>
       {stepPlan && stepPlan.status !== 'ok' && (
@@ -78,9 +89,7 @@ export function ResultPanel({
           {w}
         </p>
       ))}
-      {result && !result.error && (
-        <p className="muted">{result.columns.length} columns. The data grid comes in step 10.</p>
-      )}
+      {result && !result.error && <DataGrid result={result} />}
     </section>
   )
 }

@@ -144,6 +144,10 @@ and caching; undo; anything Databricks.
 - **React Flow v13** (`@xyflow/react`): `onNodesChange` gets a `NodeChangeset` (use
   `changes.applyTo(nodes)`, iterate it for the individual changes); there is no
   `applyNodeChanges`. Keep the React Flow attribution visible.
+- **TanStack Table v9** (not v8): `useTable` + `tableFeatures({})` + `createColumnHelper<typeof
+  features, Row>()`, render with `table.FlexRender`. The package ships API notes in
+  `node_modules/@tanstack/react-table/skills/`. The virtualizer reads the scroll box's
+  `clientHeight`; jsdom tests must set it (see `DataGrid.test.tsx`).
 - **Frontend state:** the `Workflow` object (same JSON shape as the API) is the single source
   of truth; canvas nodes/edges are rebuilt from it (`canvasGraph.ts`). All edits are pure
   functions in `workflow.ts` that return a new workflow. oxlint forbids `setState` in effects
@@ -186,6 +190,7 @@ flowbench/
 │   ├── .oxlintrc.json, .prettierrc.json
 │   └── src/              # App.tsx (top bar, state), Canvas.tsx, StepNode.tsx, Palette.tsx,
 │                         # ResultPanel.tsx, ConfigPanel.tsx + ToolForms.tsx (settings);
+│                         # DataGrid.tsx (preview grid, TanStack Table v9 + Virtual);
 │                         # api.ts (typed client), workflow.ts (edits), config.ts (form helpers),
 │                         # canvasGraph.ts, usePreviews.ts (D33 cache); tests as *.test.ts(x)
 ├── docs/architecture.md

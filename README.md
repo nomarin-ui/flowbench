@@ -42,8 +42,21 @@ npm run dev
 
 This starts both parts in one terminal; press Ctrl+C to stop them.
 
-- Frontend: <http://localhost:5173> (shows "Backend is up" when everything works)
+- Frontend: <http://localhost:5173>
 - Backend API: <http://localhost:8000/api/health>, interactive docs at <http://localhost:8000/docs>
+
+## Using the canvas
+
+- **Add a step:** drag a tool from the left onto the canvas (or click it).
+- **Connect:** drag from a step's output dot (right) to another step's input dot (left). Join has
+  two inputs (top = left, bottom = right); Filter and Join have several outputs (T/F, =/L/R).
+- **Configure:** click a step; its settings open on the right. Problems show in red next to the
+  field, and on the step itself.
+- **Preview:** selecting a step that is ready runs it and shows the first 1,000 rows below the
+  canvas, with the row count and a profile per column (distinct and empty values, min … max).
+  Results are cached; **Run** runs the selected step again.
+- **Delete:** select a step or connection and press Delete (or use *Delete step*).
+- **Open / Save:** workflow files live in `workflows/` (e.g. `revenue-by-region.yaml`).
 
 ## API
 
