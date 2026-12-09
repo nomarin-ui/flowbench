@@ -21,6 +21,19 @@ npm run setup
 This installs the root tools, the backend's Python environment (`backend/.venv`, via `uv sync`)
 and the frontend's packages.
 
+## Demo data
+
+```sh
+npm run demo-data
+```
+
+This generates `data/demo.duckdb` (about 5 seconds): a made-up retail company with 7 tables,
+readable in workflows as `demo.sales.<table>` (customers, products, stores, orders, order_lines,
+returns, campaigns). The data is the same on every run (fixed seed). It has seasonality, a
+holiday peak, a struggling region (East) and one campaign that works, plus some deliberate
+data-quality problems (missing regions, duplicate customers, a few odd order lines). Options:
+`npm run demo-data -- --seed 7 --scale 0.1`.
+
 ## Run locally
 
 ```sh

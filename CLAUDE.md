@@ -127,6 +127,13 @@ Out of scope: Output, Sample, Unique, Data Cleansing and other later tools; Exce
 Alteryx-style syntax; one-sentence step descriptions (only row counts for now); run history
 and caching; undo; anything Databricks.
 
+## Notes and gotchas
+
+- **DuckDB 2.0:** relations (`con.sql(...)`) no longer have `fetchone()`/`fetchall()` caching;
+  use `con.execute(sql).fetchone()` for one-off results.
+- **Demo data** lives in `data/demo.duckdb` (gitignored); regenerate with `npm run demo-data`.
+  Generator: `backend/app/demo_data.py`. Keys are named `<entity>_id` in every table.
+
 ## Scope
 
 - Current phase: **Phase 1 (local core)**, on branch `phase-1-local-core`.
@@ -163,6 +170,7 @@ Run from the repo root. Requires Node 24+ and uv; nothing is installed globally.
 | Task | Command |
 | --- | --- |
 | Install everything | `npm run setup` |
+| Generate demo data (`data/demo.duckdb`) | `npm run demo-data` |
 | Run both (API :8000, web :5173) | `npm run dev` |
 | Run one side | `npm run dev:api` / `npm run dev:web` |
 | Test both | `npm test` (`npm run test:api` / `npm run test:web`) |
