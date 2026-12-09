@@ -10,7 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.engine.compiler import CompileError, compile_profile_query, compile_query
+from app.engine.compiler import (
+    CompileError,
+    compile_profile_query,
+    compile_query,
+    compile_warning_query,
+)
 from app.engine.planner import Plan, resolve_ref
 from app.targets.base import Column, ExecutionTarget, QueryError
 
@@ -33,6 +38,7 @@ class OutputResult:
     row_count: int | None = None
     truncated: bool = False
     profile: list[ColumnProfile] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     error: str | None = None
 
 
@@ -66,6 +72,7 @@ def run_outputs(
     timeout_s: float,
 ) -> dict[tuple[str, str], OutputResult]:
     results = {}
+    warnings: dict[str, list[str]] = {}  # per step, computed once
     for step, port in outputs:
         ref = f"{step}.{port}"
         try:
@@ -88,6 +95,13 @@ def run_outputs(
         except QueryError as exc:
             result.error = str(exc)
             continue
+        try:
+            if step not in warnings:
+                warnings[step] = step_warnings(plan, target, step, timeout_s)
+        except QueryError as exc:
+            result.error = str(exc)
+            continue
+        result.warnings = warnings[step]
         values = stats.rows[0]
         result.row_count = values[0]
         for i, column in enumerate(plan.steps[step].outputs[port]):
@@ -98,3 +112,18 @@ def run_outputs(
                 )  # fmt: skip
             )
     return results
+
+
+def step_warnings(plan: Plan, target: ExecutionTarget, step: str, timeout_s: float) -> list[str]:
+    compiled = compile_warning_query(plan, step, target.dialect)
+    if compiled is None:
+        return []
+    sql, messages = compiled
+    counts = target.execute(sql, 1, timeout_s).rows[0]
+    return [
+        message.replace("{n}", f"{n:,} value" if n == 1 else f"{n:,} values").replace(
+            "{verb}", "is" if n == 1 else "are"
+        )
+        for n, message in zip(counts, messages, strict=True)
+        if n
+    ]

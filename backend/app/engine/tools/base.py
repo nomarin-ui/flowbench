@@ -48,6 +48,16 @@ class CompiledPort:
     order: list[exp.Ordered] | None = None
 
 
+@dataclass
+class WarningCheck:
+    """An aggregate over the step's (first) input rows; when it is above 0, ``message``
+    becomes a warning on the step, with ``{n}`` → "1 value" / "312 values" and ``{verb}`` →
+    "is" / "are"."""
+
+    count: exp.Expression
+    message: str
+
+
 def select_all(columns: Sequence[Column], source: exp.Expression) -> exp.Select:
     """``SELECT "a", "b", ... FROM source`` with every column listed explicitly."""
     return exp.select(*(quoted(c.name) for c in columns)).from_(source.copy())

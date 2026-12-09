@@ -10,6 +10,7 @@ import pytest
 
 from app.engine.compiler import CompileError, compile_query
 from app.engine.planner import Plan, plan_workflow
+from app.engine.runner import run_outputs
 from app.engine.tools.base import PlanContext
 from app.engine.workflow import workflow_from_data
 from app.targets.duckdb_target import DuckDBTarget
@@ -114,6 +115,30 @@ def test_select_cast_turns_bad_values_into_null(target: DuckDBTarget) -> None:
         "s": {"tool": "select", "input": "c", "cast": {"code": "integer"}},
     }
     assert [r["code"] for r in run(target, steps, "s")] == [12, None, None]
+
+
+def test_select_cast_warns_about_values_that_became_empty(target: DuckDBTarget) -> None:
+    steps = {
+        "c": {"tool": "input", "table": "fx.s.codes"},  # '12', 'abc', NULL
+        "s": {"tool": "select", "input": "c", "rename": {"code": "Code"},
+              "cast": {"code": "integer"}},
+        "ok": {"tool": "select", "input": "c", "cast": {"code": "string"}},
+        "p": {"tool": "input", "table": "fx.s.people"},
+        "many": {"tool": "select", "input": "p", "cast": {"name": "integer", "region": "date"}},
+    }  # fmt: skip
+    plan = make_plan(target, steps)
+    outputs = [("s", "out"), ("ok", "out"), ("many", "out"), ("c", "out")]
+    results = run_outputs(plan, target, outputs, max_rows=10, timeout_s=10)
+    assert results[("s", "out")].warnings == [
+        "1 value in `code` couldn't be converted to integer and is now empty"
+    ]
+    assert results[("s", "out")].error is None
+    assert results[("ok", "out")].warnings == []
+    assert results[("c", "out")].warnings == []
+    assert results[("many", "out")].warnings == [
+        "5 values in `name` couldn't be converted to integer and are now empty",
+        "4 values in `region` couldn't be converted to date and are now empty",
+    ]
 
 
 @pytest.mark.parametrize(

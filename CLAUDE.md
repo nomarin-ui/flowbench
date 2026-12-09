@@ -111,6 +111,9 @@ Agreed with the project owner; change only after asking.
 | D29 | 2026-12-09 | **Expressions are always DuckDB-flavoured SQL**, whatever the target; the compiler writes them out in the target's dialect, so workflows stay portable. Column names match case-insensitively and are rewritten to exact, quoted names. The function allowlist is a set of SQLGlot node types in `backend/app/engine/expressions.py`; every allowed function has a test that it parses and runs in DuckDB. |
 | D30 | 2026-12-09 | **Select casts use TRY_CAST** (values that can't be converted become NULL, the run doesn't fail); `decimal` = DECIMAL(38, 9). Column names are matched case-insensitively everywhere and must be unique ignoring case within a step's output. *(Implementation choice in step 5; owner may revisit.)* |
 | D31 | 2026-12-09 | **Summarize output is sorted** by its group columns (empty last) so previews are stable. **API:** request bodies use the workflow JSON shape; request-shape errors are HTTP 422 with `{detail: {issues: [...]}}`; `/api/validate` and `/api/run` return the same `PlanOut` shape (`result` only filled by run). Decimals are sent as JSON numbers, dates as ISO text. Paths come from `FLOWBENCH_DATA_DIR` / `FLOWBENCH_WORKFLOWS_DIR` (defaults `data/`, `workflows/`). |
+| D32 | 2026-12-09 | **Partial runs:** `/api/run` with `steps` runs each requested output whose own upstream chain is ok, even if other steps are broken; without `steps` the whole workflow must be ok (amends D28). |
+| D33 | 2026-12-09 | **Canvas Run = run the selected step's output on demand.** Results are cached in the browser, keyed on that step's own upstream chain (its config plus everything feeding it), so editing a downstream step keeps upstream previews. |
+| D34 | 2026-12-09 | **Select casts keep TRY_CAST, with a warning:** values non-empty before and empty after a cast are counted and returned as a warning in the run result (`warnings`, next to `error`), e.g. "312 values in `amount` couldn't be converted to decimal and are now empty". Tools can add such checks via `warning_checks()`. |
 
 ## Phase 1 plan (approved 2026-12-09)
 
@@ -138,6 +141,14 @@ and caching; undo; anything Databricks.
   use `con.execute(sql).fetchone()` for one-off results.
 - **Demo data** lives in `data/demo.duckdb` (gitignored); regenerate with `npm run demo-data`.
   Generator: `backend/app/demo_data.py`. Keys are named `<entity>_id` in every table.
+
+## Known limitations (revisit before Phase 3)
+
+- **Decimals are sent to the browser as JSON numbers** (D31): large or very precise decimals
+  lose precision in the browser (beyond about 15 significant digits). Consider sending them
+  as text, or text plus number, before company data arrives in Phase 3.
+- **Profile uses exact distinct counts**; on Databricks, approximate counts may be needed for
+  cost and speed.
 
 ## Scope
 

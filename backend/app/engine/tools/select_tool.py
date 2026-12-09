@@ -5,7 +5,14 @@ from __future__ import annotations
 from sqlglot import exp
 
 from app.engine.columns import CAST_SQL_TYPES, ColumnError, check_unique, quoted, resolve
-from app.engine.tools.base import CompiledPort, PlanContext, Planned, ToolError, wrap
+from app.engine.tools.base import (
+    CompiledPort,
+    PlanContext,
+    Planned,
+    ToolError,
+    WarningCheck,
+    wrap,
+)
 from app.engine.workflow import SelectStep
 from app.targets.base import Column
 
@@ -51,6 +58,21 @@ def compile(step: SelectStep, planned: Planned, sources: list) -> dict[str, Comp
             value = exp.alias_(value, out_name, quoted=True)
         projections.append(value)
     return {"out": CompiledPort(exp.select(*projections).from_(sources[0].copy()))}
+
+
+def warning_checks(step: SelectStep, planned: Planned) -> list[WarningCheck]:
+    """Values that were non-empty before a cast and empty after it."""
+    checks = []
+    for source_name, _out, cast in planned.state["fields"]:
+        if cast:
+            col = quoted(source_name)
+            converted = exp.TryCast(this=col.copy(), to=exp.DataType.build(CAST_SQL_TYPES[cast]))
+            lost = exp.Sub(this=exp.Count(this=col), expression=exp.Count(this=converted))
+            message = (
+                f"{{n}} in `{source_name}` couldn't be converted to {cast} and {{verb}} now empty"
+            )
+            checks.append(WarningCheck(lost, message))
+    return checks
 
 
 def _find(name: str, columns: list[Column], field: str) -> Column:

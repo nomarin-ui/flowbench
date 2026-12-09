@@ -137,11 +137,14 @@ def create_router(settings: Settings) -> APIRouter:
     @router.post("/run")
     def run(request: RunRequest) -> PlanOut:
         """Run a workflow (or only the outputs in `steps`) and return, per output, the first
-        rows, the total row count and a column profile. Same shape as /api/validate, with
-        `result` filled in for the outputs that ran. A workflow with problems is not run."""
+        rows, the total row count, a column profile and warnings. Same shape as /api/validate,
+        with `result` filled in for the outputs that ran. Without `steps` the whole workflow
+        must be free of problems; with `steps`, each output runs if its own upstream chain is
+        fine (others get an error in their result)."""
         parsed = _parse(request.workflow)
         plan, extra, target = plan_for(parsed)
-        if not plan.ok or extra or target is None:
+        full_run = request.steps is None
+        if extra or target is None or (full_run and not plan.ok):
             issue = Issue(None, "fix the problems in the workflow before running it")
             return plan_out(plan, extra_issues=[*extra, issue])
         try:

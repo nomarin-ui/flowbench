@@ -63,7 +63,8 @@ step's default port (listed first below).
 - **select**: without `keep`, all columns are kept in their original order; with `keep`,
   in the order listed. `keep` and `drop` cannot both be set. Cast types: `string`, `integer`,
   `decimal` (38 digits, 9 after the point), `double`, `boolean`, `date`, `timestamp`. A value
-  that can't be converted becomes empty (NULL) rather than stopping the run.
+  that can't be converted becomes empty (NULL) rather than stopping the run; the run result
+  then has a warning saying how many values in which column were affected.
 - **filter**: rows where the condition is true go to `true`. Rows where it is false **or NULL**
   go to `false`, so no row is lost.
 - **formula**: assignments run in order; an expression may use columns created earlier in the
@@ -145,6 +146,7 @@ steps:
 A workflow with a broken step (missing field, unknown tool, bad reference…) can still be
 loaded and saved, so work in progress is never lost. It can't be run until the problem is
 fixed. Steps that read from a broken step are "blocked" rather than reported as errors.
+Individual steps whose own inputs are all fine can still be previewed.
 
 ### Not yet supported
 

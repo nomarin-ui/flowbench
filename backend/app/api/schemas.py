@@ -43,6 +43,7 @@ class ResultOut(BaseModel):
     row_count: int | None = Field(description="total rows of this output")
     truncated: bool
     profile: list[ProfileOut]
+    warnings: list[str] = Field(description="problems that didn't stop the run")
     error: str | None = None
 
 
@@ -135,6 +136,7 @@ def _result_out(result: OutputResult) -> ResultOut:
             )
             for p in result.profile
         ],  # fmt: skip
+        warnings=result.warnings,
         error=result.error,
     )
 

@@ -241,6 +241,46 @@ def test_run_refuses_a_workflow_with_problems(client: TestClient) -> None:
     assert all(o["result"] is None for s in body["steps"].values() for o in s["outputs"].values())
 
 
+def test_partial_run_previews_steps_whose_own_chain_is_fine(client: TestClient) -> None:
+    workflow = example()
+    workflow["steps"]["broken"] = {"tool": "filter", "input": "orders"}  # unrelated, half done
+    workflow["steps"]["after_broken"] = {"tool": "sort", "input": "broken", "by": {"x": "asc"}}
+    body = client.post(
+        "/api/run", json={"workflow": workflow, "steps": ["ranked", "broken", "after_broken"]}
+    ).json()
+    assert not body["ok"]  # the workflow as a whole still has a problem
+    assert body["steps"]["ranked"]["outputs"]["out"]["result"]["row_count"] == 6
+    assert body["steps"]["broken"]["status"] == "error"
+    assert body["steps"]["after_broken"]["status"] == "blocked"
+    assert body["steps"]["broken"]["outputs"] == {}  # no columns: it couldn't be planned
+    assert not any("fix the problems" in i["message"] for i in body["issues"])
+
+
+def test_partial_run_reports_outputs_that_cannot_run(client: TestClient) -> None:
+    workflow = example()
+    workflow["steps"]["this_year"]["where"] = "nope > 1"
+    body = client.post("/api/run", json={"workflow": workflow, "steps": ["ranked", "revenue"]})
+    steps = body.json()["steps"]
+    assert steps["revenue"]["outputs"]["out"]["result"]["error"] is None
+    assert steps["ranked"]["status"] == "blocked"
+    assert steps["ranked"]["outputs"] == {}
+
+
+def test_run_returns_cast_warnings(client: TestClient) -> None:
+    assert upload(client, "amounts.csv", b"id,amount\n1,12.5\n2,abc\n3,\n4,7\n").status_code == 201
+    workflow = {"name": "t", "version": 1, "connection": "local", "steps": {
+        "a": {"tool": "input", "table": "uploads.main.amounts"},
+        "s": {"tool": "select", "input": "a", "cast": {"amount": "decimal"}},
+    }}  # fmt: skip
+    body = client.post("/api/run", json={"workflow": workflow, "steps": ["s"]}).json()
+    result = body["steps"]["s"]["outputs"]["out"]["result"]
+    assert result["warnings"] == [
+        "1 value in `amount` couldn't be converted to decimal and is now empty"
+    ]
+    assert result["error"] is None
+    assert [row[1] for row in result["rows"]] == [12.5, None, None, 7.0]
+
+
 def test_run_reports_query_errors_per_output(client: TestClient) -> None:
     workflow = {"name": "t", "version": 1, "connection": "local", "steps": {
         "o": {"tool": "input", "table": "demo.sales.orders"},

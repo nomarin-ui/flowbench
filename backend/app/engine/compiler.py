@@ -49,6 +49,23 @@ def compile_profile_query(plan: Plan, ref: str, dialect: str, *, pretty: bool = 
     return query.sql(dialect=dialect, pretty=pretty)
 
 
+def compile_warning_query(plan: Plan, step: str, dialect: str) -> tuple[str, list[str]] | None:
+    """One query over the step's first input that counts every warning check of the step
+    (one column per check), with the checks' messages; None if the tool has no checks."""
+    step_plan = plan.steps[step]
+    checks_for = getattr(TOOLS[step_plan.tool], "warning_checks", None)
+    if checks_for is None or step_plan.status != "ok" or not step_plan.inputs:
+        return None
+    checks = checks_for(plan.checked.steps[step], step_plan.planned)
+    if not checks:
+        return None
+    source_step, source_port = step_plan.inputs[0]
+    query = build_query(plan, f"{source_step}.{source_port}")
+    query.set("order", None)
+    query.set("expressions", [exp.alias_(c.count, f"_w{i}") for i, c in enumerate(checks)])
+    return query.sql(dialect=dialect), [c.message for c in checks]
+
+
 def build_query(plan: Plan, ref: str) -> exp.Select:
     step_name = ref.partition(".")[0]
     if step_name not in plan.steps:
