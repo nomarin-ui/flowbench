@@ -92,14 +92,44 @@ Agreed with the project owner; change only after asking.
 | D10 | 2026-12-09 | **Git:** one branch per phase (e.g. `phase-0-setup`) with a commit per step on that branch. The project owner reviews and merges to `main`. **Never merge without explicit OK.** |
 | D11 | 2026-12-09 | Use **npm** (pnpm is not installed). Do not install new global tools without asking. |
 | D12 | 2026-12-09 | Tooling and one-command startup approved as listed under *Tooling*. `npm run dev` uses `concurrently`. **Commit all lockfiles** (`backend/uv.lock`, `frontend/package-lock.json`, root `package-lock.json`). |
-| D13 | 2026-12-09 | **PyYAML** is approved for Phase 1. Always load workflow files with **`yaml.safe_load`, never `yaml.load`**. |
+| D13 | 2026-12-09 | **PyYAML** is approved for Phase 1. Load YAML with **SafeLoader-based loaders only** (`yaml.safe_load`, or `yaml.load(..., Loader=<subclass of SafeLoader>)`). Never the default or full loader. *(Amended by D21.)* |
 | D14 | 2026-12-09 | **No type checker** for Python for now; revisit later. |
 | D15 | 2026-12-09 | Frontend linter is **oxlint** (the Vite template default), not ESLint. We can move to ESLint later if we need a plugin oxlint doesn't support. |
 | D16 | 2026-12-09 | Backend test client uses **httpx2** instead of httpx, because Starlette deprecated httpx in `TestClient`. pytest must run without that deprecation warning. |
+| D17 | 2026-12-09 | **Workflow format v1** as written in [docs/workflow-format.md](docs/workflow-format.md). `version` is the **file format version**; revisions come from Git. Canvas positions live in an optional `layout:` block in the same file. |
+| D18 | 2026-12-09 | **Join ports** are `inner` (default), `left_unmatched`, `right_unmatched`. Same-name join keys appear once; other clashing right-side columns get `_right`, then `_right_2`, `_right_3`, … |
+| D19 | 2026-12-09 | **Summarize measures** use only the long form: `output_name: { function: column }`. Functions: sum, avg, min, max, count, count_distinct. |
+| D20 | 2026-12-09 | **Column types per step** are worked out statically with SQLGlot (no target round trip). Unknown types show as `unknown`; real types come back with the run preview. |
+| D21 | 2026-12-09 | Duplicate keys in workflow YAML are **rejected**, using a SafeLoader subclass. |
+| D22 | 2026-12-09 | Expressions may only call functions on an **allowlist** (about 40 common text, number, date, condition and null functions), extended on request. |
+| D23 | 2026-12-09 | **CSV uploads** are imported into `data/uploads.duckdb` at upload time and used as `uploads.main.<table>`. The file goes in the raw request body with the file name as a parameter (no multipart dependency). Max **100 MB**. The file name is turned into a safe table name `[a-z][a-z0-9_]*`. An existing name is **rejected with a clear error**, never silently overwritten. |
+| D24 | 2026-12-09 | The **DuckDB target** opens a fresh in-memory connection per run, attaches the demo and uploads databases **read-only**, turns off external (file) access, locks the configuration, and enforces a 30 s query limit. Interface in `backend/app/targets/base.py`. |
+| D25 | 2026-12-09 | **`POST /api/run`** accepts an optional `steps` list (`step` or `step.port`). If it's left out, every step runs. The per-step result shape is the same either way. |
+| D26 | 2026-12-09 | Phase 1 dependencies approved: backend `faker`, `duckdb`, `sqlglot`, `pydantic` (explicit); frontend `@xyflow/react`, `@tanstack/react-table`, `@tanstack/react-virtual`. Frontend state is plain React (no state library), styling is plain CSS (no UI kit). |
+
+## Phase 1 plan (approved 2026-12-09)
+
+Branch `phase-1-local-core`, one commit per step:
+
+1. Demo data generator → `data/demo.duckdb` (catalog `demo`, schema `sales`)
+2. Execution target interface + DuckDB target
+3. Workflow model, YAML load/save, graph checks
+4. Expression validator (D3, D22)
+5. Tools part 1: Input, Select, Filter, Formula, Sort + planner + compiler
+6. Tools part 2: Join, Union, Summarize
+7. API (tables, uploads, validate, run, workflows). **Checkpoint: stop, give the owner a summary
+   and example requests for the `/docs` page, and wait before starting the frontend.**
+8. Canvas (palette, drag/drop, connect, open/save/run)
+9. Config panels
+10. Preview grid + demo workflow `workflows/revenue-by-region.yaml`
+
+Out of scope: Output, Sample, Unique, Data Cleansing and other later tools; Excel; dashboards;
+Alteryx-style syntax; one-sentence step descriptions (only row counts for now); run history
+and caching; undo; anything Databricks.
 
 ## Scope
 
-- Current phase: **Phase 0 (project setup)**, on branch `phase-0-setup`.
+- Current phase: **Phase 1 (local core)**, on branch `phase-1-local-core`.
 - Do **not** start Phase 3 (Databricks, Entra ID) or anything later until explicitly told.
 
 ## Folder layout
