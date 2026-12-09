@@ -108,6 +108,7 @@ Agreed with the project owner; change only after asking.
 | D26 | 2026-12-09 | Phase 1 dependencies approved: backend `faker`, `duckdb`, `sqlglot`, `pydantic` (explicit); frontend `@xyflow/react`, `@tanstack/react-table`, `@tanstack/react-virtual`. Frontend state is plain React (no state library), styling is plain CSS (no UI kit). |
 | D27 | 2026-12-09 | **YAML quoting:** the writer double-quotes any text a YAML 1.1 or 1.2 parser could read as a boolean, null, number or date, or that starts with a special character or space. The loader **rejects** such values unquoted wherever text is expected, with a "write it as \"...\"" message; never converts silently. Anchors/aliases are rejected. Plain `yaml.safe_load` must read our files the same as our loader (tested). |
 | D28 | 2026-12-09 | Workflows with **broken steps can be loaded and saved, but not run**. Steps downstream of a broken step are "blocked", not errors. |
+| D29 | 2026-12-09 | **Expressions are always DuckDB-flavoured SQL**, whatever the target; the compiler writes them out in the target's dialect, so workflows stay portable. Column names match case-insensitively and are rewritten to exact, quoted names. The function allowlist is a set of SQLGlot node types in `backend/app/engine/expressions.py`; every allowed function has a test that it parses and runs in DuckDB. |
 
 ## Phase 1 plan (approved 2026-12-09)
 
@@ -153,7 +154,8 @@ flowbench/
 │   ├── app/
 │   │   ├── main.py       # FastAPI app; GET /api/health
 │   │   ├── demo_data.py  # seeded demo data generator (npm run demo-data)
-│   │   ├── engine/       # workflow.py (format, YAML), graph.py (checks, order); planner/compiler next
+│   │   ├── engine/       # workflow.py (format, YAML), graph.py (checks, order),
+│   │   │                 # expressions.py (expression validator); planner/compiler next
 │   │   └── targets/      # execution targets: base.py (interface), duckdb_target.py
 │   └── tests/
 ├── frontend/             # Vite React-TS app

@@ -79,11 +79,28 @@ step's default port (listed first below).
 
 ### Expressions
 
-`where` and `set` values are single **SQL expressions** (an Alteryx-style syntax may be added
-later as a translation layer). Only one expression is accepted: statements, `SELECT`,
-subqueries, semicolons, table functions, aggregates and functions outside the allowlist are
-rejected, and every column referenced must exist. Column names with spaces or capitals are
-quoted with double quotes, e.g. `"Order Date"`.
+`where` and `set` values are single **SQL expressions**, written in DuckDB-flavoured SQL
+whatever the target (the compiler translates them), so a workflow stays portable. An
+Alteryx-style syntax may be added later as a translation layer.
+
+- Exactly one expression: statements (`DROP`, `INSERT`, `SET`, `ATTACH`…), `SELECT`,
+  subqueries, `;`, comments, aliases (`AS`), parameters, `*`, aggregates (use Summarize) and
+  window functions are rejected.
+- Every column used must exist. Names match regardless of case (like DuckDB and Databricks);
+  write a name in double quotes if it has spaces or other special characters, e.g.
+  `"Order Date"`. Table prefixes (`orders.region`) are not allowed.
+- Operators: `+ - * / // %`, `||`, `= <> != < <= > >=`, `AND OR NOT`, `IS [NOT] NULL`,
+  `IS [NOT] DISTINCT FROM`, `[NOT] IN (…)`, `BETWEEN`, `[I]LIKE`, `CASE WHEN … END`,
+  `INTERVAL 7 DAY`, literals such as `'text'`, `42`, `TRUE`, `NULL`, `DATE '2026-01-01'`.
+- Functions (the allowlist; more on request):
+
+  | Group | Functions |
+  | --- | --- |
+  | Text | `upper` `lower` `trim` `ltrim` `rtrim` `length` `substring`/`substr` `replace` `concat` `concat_ws` `left` `right` `strpos` `starts_with` `contains` `lpad` `rpad` `split_part` `regexp_matches` `regexp_replace` |
+  | Number | `abs` `round` `ceil` `floor` `sqrt` `power` `ln` `log10` `exp` `sign` `greatest` `least` |
+  | Empty values | `coalesce` `ifnull` `nullif` |
+  | Date | `current_date` `current_timestamp` `date_trunc` `date_diff` `extract` `year` `month` `day` `quarter` `week` `dayofweek` `strftime` `make_date` |
+  | Condition, type | `if` `CASE` `cast` `try_cast` |
 
 ### Quoting: values YAML could misread
 
