@@ -16,8 +16,8 @@ steps:                      # ordered map: step name → step config
   lines:     { tool: input, table: demo.sales.order_lines }
   orders:    { tool: input, table: demo.sales.orders }
   customers: { tool: input, table: demo.sales.customers }
-  with_order: { tool: join, left: lines, right: orders, on: [order_id] }
-  with_cust:  { tool: join, left: with_order, right: customers, on: [customer_id] }
+  with_order: { tool: join, left: lines, right: orders, keys: [order_id] }
+  with_cust:  { tool: join, left: with_order, right: customers, keys: [customer_id] }
   revenue:   { tool: formula, input: with_cust,
                set: { revenue: "quantity * unit_price * (1 - discount)" } }
   this_year: { tool: filter, input: revenue, where: "order_date >= DATE '2026-01-01'" }
@@ -53,7 +53,7 @@ step's default port (listed first below).
 | `select` | `keep` *or* `drop` (lists), `rename` (map old → new), `cast` (map column → type) | `input` | `out` |
 | `filter` | `where` (expression) | `input` | `true`, `false` |
 | `formula` | `set` (ordered map column → expression) | `input` | `out` |
-| `join` | `on`: list of `col` or `{left: a, right: b}` | `left`, `right` | `inner`, `left_unmatched`, `right_unmatched` |
+| `join` | `keys`: list of `col` or `{left: a, right: b}` | `left`, `right` | `inner`, `left_unmatched`, `right_unmatched` |
 | `union` | `mode`: `by_name` (default) or `by_position` | `inputs` (list, 2 or more) | `out` |
 | `summarize` | `group_by` (list), `measures` (map output name → `{function: column}`) | `input` | `out` |
 | `sort` | `by` (ordered map column → `asc` / `desc`) | `input` | `out` |
@@ -84,6 +84,37 @@ later as a translation layer). Only one expression is accepted: statements, `SEL
 subqueries, semicolons, table functions, aggregates and functions outside the allowlist are
 rejected, and every column referenced must exist. Column names with spaces or capitals are
 quoted with double quotes, e.g. `"Order Date"`.
+
+### Quoting: values YAML could misread
+
+YAML parsers don't all agree on unquoted values. In YAML 1.1 (e.g. Python's PyYAML) `no`,
+`yes`, `on`, `off`, `y` and `n` are booleans; in YAML 1.2 they are text. `1e3` is text to PyYAML
+but a number in YAML 1.2. So that every tool reads a workflow file the same way:
+
+- **Writing:** Flowbench puts double quotes around any text that some parser could read as a
+  boolean (`yes`, `No`, `on`, `OFF`, `y`, `n`, `true`, `false`, in any case), a null (`null`,
+  `~`, empty), a number (`12`, `1e3`, `.5`, `0x1F`, `12:30`, `.inf`…) or a date
+  (`2026-01-01`), and around text that starts with a special character
+  (`- ? : , [ ] { } # & * ! | > ' " % @` and backtick) or with or ending in a space. This
+  applies to step names, column names, table names and every other text value.
+- **Reading:** wherever the format expects text (step names, column names, table names,
+  references, expressions…), such a value must be quoted. Unquoted, it is rejected with an
+  error that says how to write it, e.g. ``step name `no` was read as a boolean; write it as
+  "no"``. Values are never silently converted. The only non-text values are `version`
+  (a number) and the `layout` coordinates (numbers).
+- **Not supported:** duplicate keys, and YAML anchors and aliases (`&name` / `*name`).
+
+```yaml
+steps:
+  "no": {tool: input, table: demo.sales.orders}          # step named no
+  pick: {tool: select, input: "no", keep: ["2026-01-01", region]}
+```
+
+### Broken steps
+
+A workflow with a broken step (missing field, unknown tool, bad reference…) can still be
+loaded and saved, so work in progress is never lost. It can't be run until the problem is
+fixed. Steps that read from a broken step are "blocked" rather than reported as errors.
 
 ### Not yet supported
 

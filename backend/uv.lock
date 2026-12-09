@@ -104,6 +104,7 @@ dependencies = [
     { name = "duckdb" },
     { name = "faker" },
     { name = "fastapi" },
+    { name = "pydantic" },
     { name = "pyyaml" },
     { name = "uvicorn" },
 ]
@@ -120,6 +121,7 @@ requires-dist = [
     { name = "duckdb", specifier = ">=2.0.1" },
     { name = "faker", specifier = ">=40.69.0" },
     { name = "fastapi", specifier = ">=0.166.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "uvicorn", specifier = ">=0.56.0" },
 ]

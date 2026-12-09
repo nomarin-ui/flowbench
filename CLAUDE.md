@@ -96,8 +96,8 @@ Agreed with the project owner; change only after asking.
 | D14 | 2026-12-09 | **No type checker** for Python for now; revisit later. |
 | D15 | 2026-12-09 | Frontend linter is **oxlint** (the Vite template default), not ESLint. We can move to ESLint later if we need a plugin oxlint doesn't support. |
 | D16 | 2026-12-09 | Backend test client uses **httpx2** instead of httpx, because Starlette deprecated httpx in `TestClient`. pytest must run without that deprecation warning. |
-| D17 | 2026-12-09 | **Workflow format v1** as written in [docs/workflow-format.md](docs/workflow-format.md). `version` is the **file format version**; revisions come from Git. Canvas positions live in an optional `layout:` block in the same file. |
-| D18 | 2026-12-09 | **Join ports** are `inner` (default), `left_unmatched`, `right_unmatched`. Same-name join keys appear once; other clashing right-side columns get `_right`, then `_right_2`, `_right_3`, … |
+| D17 | 2026-12-09 | **Workflow format v1** as written in [docs/workflow-format.md](docs/workflow-format.md). `version` is the **file format version**; revisions come from Git. Canvas positions live in an optional `layout:` block in the same file. Join keys are in the field **`keys`** (not `on`, which YAML 1.1 reads as a boolean). *(Amended 2026-12-09: `on` → `keys`.)* |
+| D18 | 2026-12-09 | **Join**: keys in `keys: [col]` or `keys: [{left: a, right: b}]`. Ports are `inner` (default), `left_unmatched`, `right_unmatched`. Same-name join keys appear once; other clashing right-side columns get `_right`, then `_right_2`, `_right_3`, … |
 | D19 | 2026-12-09 | **Summarize measures** use only the long form: `output_name: { function: column }`. Functions: sum, avg, min, max, count, count_distinct. |
 | D20 | 2026-12-09 | **Column types per step** are worked out statically with SQLGlot (no target round trip). Unknown types show as `unknown`; real types come back with the run preview. |
 | D21 | 2026-12-09 | Duplicate keys in workflow YAML are **rejected**, using a SafeLoader subclass. |
@@ -106,6 +106,8 @@ Agreed with the project owner; change only after asking.
 | D24 | 2026-12-09 | The **DuckDB target** opens a fresh in-memory connection per run, attaches the demo and uploads databases **read-only**, turns off external (file) access, locks the configuration, and enforces a 30 s query limit. Interface in `backend/app/targets/base.py`. |
 | D25 | 2026-12-09 | **`POST /api/run`** accepts an optional `steps` list (`step` or `step.port`). If it's left out, every step runs. The per-step result shape is the same either way. |
 | D26 | 2026-12-09 | Phase 1 dependencies approved: backend `faker`, `duckdb`, `sqlglot`, `pydantic` (explicit); frontend `@xyflow/react`, `@tanstack/react-table`, `@tanstack/react-virtual`. Frontend state is plain React (no state library), styling is plain CSS (no UI kit). |
+| D27 | 2026-12-09 | **YAML quoting:** the writer double-quotes any text a YAML 1.1 or 1.2 parser could read as a boolean, null, number or date, or that starts with a special character or space. The loader **rejects** such values unquoted wherever text is expected, with a "write it as \"...\"" message; never converts silently. Anchors/aliases are rejected. Plain `yaml.safe_load` must read our files the same as our loader (tested). |
+| D28 | 2026-12-09 | Workflows with **broken steps can be loaded and saved, but not run**. Steps downstream of a broken step are "blocked", not errors. |
 
 ## Phase 1 plan (approved 2026-12-09)
 
@@ -151,6 +153,7 @@ flowbench/
 │   ├── app/
 │   │   ├── main.py       # FastAPI app; GET /api/health
 │   │   ├── demo_data.py  # seeded demo data generator (npm run demo-data)
+│   │   ├── engine/       # workflow.py (format, YAML), graph.py (checks, order); planner/compiler next
 │   │   └── targets/      # execution targets: base.py (interface), duckdb_target.py
 │   └── tests/
 ├── frontend/             # Vite React-TS app

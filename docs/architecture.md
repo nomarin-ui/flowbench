@@ -86,8 +86,8 @@ steps:
   lines:     { tool: input,  table: demo.sales.order_lines }
   orders:    { tool: input,  table: demo.sales.orders }
   customers: { tool: input,  table: demo.sales.customers }
-  with_order: { tool: join,  left: lines, right: orders, on: [order_id] }
-  joined:    { tool: join,   left: with_order, right: customers, on: [customer_id] }
+  with_order: { tool: join,  left: lines, right: orders, keys: [order_id] }
+  joined:    { tool: join,   left: with_order, right: customers, keys: [customer_id] }
   revenue:   { tool: formula, input: joined, set: { revenue: "quantity * unit_price * (1 - discount)" } }
   this_year: { tool: filter, input: revenue, where: "order_date >= DATE '2026-01-01'" }
   by_region: { tool: summarize, input: this_year, group_by: [region], measures: { revenue: { sum: revenue } } }
