@@ -55,6 +55,8 @@ def parse_refs(plan: Plan, refs: list[str]) -> list[tuple[str, str]]:
         step = ref.partition(".")[0]
         if step not in tools:
             raise CompileError(f"unknown step {step!r}")
+        if tools[step] == "dashboard":
+            raise CompileError(f"step {step!r} is a dashboard: open it to see its data")
         key = resolve_ref(ref, tools)
         if plan.steps[step].status == "ok" and key[1] not in plan.steps[step].outputs:
             raise CompileError(f"step {step!r} has no output {key[1]!r}")

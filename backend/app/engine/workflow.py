@@ -43,6 +43,7 @@ TOOL_PORTS: dict[str, tuple[str, ...]] = {
     "union": ("out",),
     "summarize": ("out",),
     "sort": ("out",),
+    "dashboard": (),  # an end point: nothing reads from a dashboard
 }
 CAST_TYPES = ("string", "integer", "decimal", "double", "boolean", "date", "timestamp")
 AGGREGATES = ("sum", "avg", "min", "max", "count", "count_distinct")
@@ -191,9 +192,69 @@ class SortStep(_Step):
     by: dict[str, Literal["asc", "desc"]] = Field(min_length=1)
 
 
+class _Measure(_Step):
+    """A widget's measure: ``{function: column}``, e.g. ``{sum: revenue}`` (as in Summarize)."""
+
+    measure: dict[Aggregate, ColumnName]
+    source: Ref | None = None  # one of the dashboard's inputs; default: the first
+
+    @field_validator("measure")
+    @classmethod
+    def _one_function(cls, measure: dict[str, str]) -> dict[str, str]:
+        if len(measure) != 1:
+            raise ValueError("needs exactly one function, e.g. {sum: revenue}")
+        return measure
+
+
+class DashboardKpi(_Measure):
+    label: str | None = None
+
+
+class DashboardChart(_Measure):
+    label: str | None = None
+    type: Literal["auto", "bar", "line"] = "auto"  # auto: line over dates, bars otherwise
+    x: ColumnName
+
+
+class DashboardDate(_Step):
+    column: ColumnName
+    period: Literal["month", "quarter", "year"] = "month"
+
+
+class DashboardTable(_Step):
+    source: Ref | None = None
+    columns: list[ColumnName] | None = None  # default: all columns
+
+
+class DashboardStep(_Step):
+    tool: Literal["dashboard"]
+    inputs: list[Ref] = Field(min_length=1)
+    title: str | None = None
+    date: DashboardDate | None = None
+    filters: list[ColumnName] = Field(default_factory=list)
+    kpis: list[DashboardKpi] = Field(default_factory=list)
+    charts: list[DashboardChart] = Field(default_factory=list)
+    table: DashboardTable | None = None
+
+    @model_validator(mode="after")
+    def _sources_are_inputs(self) -> DashboardStep:
+        if len(set(self.inputs)) != len(self.inputs):
+            raise ValueError("'inputs' lists the same step twice")
+        widgets: list[tuple[str, _Measure | DashboardTable | None]] = [
+            *((f"kpis.{i}", k) for i, k in enumerate(self.kpis)),
+            *((f"charts.{i}", c) for i, c in enumerate(self.charts)),
+            ("table", self.table),
+        ]
+        for where, widget in widgets:
+            source = widget.source if widget is not None else None
+            if source is not None and source not in self.inputs:
+                raise ValueError(f"'{where}.source' must be one of the inputs")
+        return self
+
+
 Step = Annotated[
     InputStep | SelectStep | FilterStep | FormulaStep | JoinStep | UnionStep | SummarizeStep
-    | SortStep,
+    | SortStep | DashboardStep,
     Field(discriminator="tool"),
 ]  # fmt: skip
 _STEP_ADAPTER: TypeAdapter[Step] = TypeAdapter(Step)
@@ -205,7 +266,7 @@ def step_inputs(step: Step) -> list[str]:
         return []
     if isinstance(step, JoinStep):
         return [step.left, step.right]
-    if isinstance(step, UnionStep):
+    if isinstance(step, UnionStep | DashboardStep):
         return list(step.inputs)
     return [step.input]
 
@@ -451,12 +512,29 @@ def dump_workflow(workflow: Workflow) -> str:
     }
     if workflow.description:
         data["description"] = workflow.description
-    data["steps"] = {name: _FlowDict(_tool_first(cfg)) for name, cfg in workflow.steps.items()}
+    data["steps"] = {name: _step_yaml(cfg) for name, cfg in workflow.steps.items()}
     if workflow.layout:
         data["layout"] = {
             name: _FlowList(_tidy_number(v) for v in xy) for name, xy in workflow.layout.items()
         }
     return yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=1_000_000)
+
+
+def _step_yaml(config: dict[str, Any]) -> dict[str, Any]:
+    """One line per step; a dashboard (a long config) gets one line per field and widget."""
+    if config.get("tool") != "dashboard":
+        return _FlowDict(_tool_first(config))
+    block: dict[str, Any] = {}
+    for key, value in _tool_first(config).items():
+        if isinstance(value, list) and any(isinstance(v, dict) for v in value):
+            block[key] = [_FlowDict(v) if isinstance(v, dict) else v for v in value]
+        elif isinstance(value, dict):
+            block[key] = _FlowDict(value)
+        elif isinstance(value, list):
+            block[key] = _FlowList(value)
+        else:
+            block[key] = value
+    return block
 
 
 def _tool_first(config: dict[str, Any]) -> dict[str, Any]:

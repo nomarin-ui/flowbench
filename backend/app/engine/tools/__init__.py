@@ -3,6 +3,7 @@
 from types import ModuleType
 
 from app.engine.tools import (
+    dashboard_tool,
     filter_tool,
     formula_tool,
     input_tool,
@@ -22,4 +23,5 @@ TOOLS: dict[str, ModuleType] = {
     "union": union_tool,
     "summarize": summarize_tool,
     "sort": sort_tool,
+    "dashboard": dashboard_tool,
 }

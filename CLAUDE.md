@@ -143,6 +143,35 @@ Out of scope: Output, Sample, Unique, Data Cleansing and other later tools; Exce
 Alteryx-style syntax; one-sentence step descriptions (only row counts for now); run history
 and caching; undo; anything Databricks.
 
+## Phase 2 plan (dashboard)
+
+Owner chose option A for all five questions (2026-12-09): **ECharts** (`echarts`, used
+directly), a **`dashboard` step** in the workflow file, numbers calculated in the database via
+**`POST /api/dashboard`**, KPI change for a **chosen date column and period**, and a
+**Workflow | Dashboard switch** in the top bar (state in the URL hash). Built overnight on
+branch `phase-2-dashboard` without the owner, one commit per step:
+
+1. Dashboard step in the workflow format (model, checks, YAML writer, docs)
+2. Backend dashboard data: KPIs (with change vs previous period), charts, detail table, filters
+3. Highlights and data-quality panel (backend, rule-based)
+4. Frontend: Dashboard tool, its settings, the Dashboard screen with ECharts
+5. Global filters, click-to-filter, URL hash
+6. Demo dashboard workflow, end-to-end test, README, `docs/overnight-report.md`
+
+Out of scope: share links, PDF export, scheduled refresh, alerts, dragging/resizing tiles,
+Databricks, AI-written highlights.
+
+### Decided overnight, pending review
+
+The owner was asleep; each item below is the recommended option, implemented, and can be
+overruled. The alternatives are listed in `docs/overnight-report.md`.
+
+| # | Decision |
+| --- | --- |
+| N1 | **Dashboard config shape:** `inputs` (list), optional `title`, `date: {column, period}` (month/quarter/year), `filters` (columns), `kpis` and `charts` as lists of widgets with `measure: {function: column}` (same functions as Summarize), optional `label` and `source` (one of the inputs; default the first), chart `type` auto/bar/line, optional `table: {source, columns}`. |
+| N2 | The writer puts a **dashboard step in block style, one line per field and per widget** (other steps stay one line each), so Git diffs stay readable. |
+| N3 | A dashboard has **no output ports**; referencing it from another step is an error; `/api/run` with `steps: [board]` is a 422 "is a dashboard". |
+
 ## Notes and gotchas
 
 - **DuckDB 2.0:** relations (`con.sql(...)`) no longer have `fetchone()`/`fetchall()` caching;
@@ -185,7 +214,8 @@ and caching; undo; anything Databricks.
 
 ## Scope
 
-- Current phase: **Phase 1 (local core)**, on branch `phase-1-local-core`.
+- Current phase: **Phase 2 (dashboard)**, on branch `phase-2-dashboard`. Phase 1 is merged
+  into `main`.
 - Do **not** start Phase 3 (Databricks, Entra ID) or anything later until explicitly told.
 
 ## Folder layout
