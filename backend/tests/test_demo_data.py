@@ -1,8 +1,10 @@
+import random
 from datetime import date, timedelta
 from decimal import Decimal
 
 import duckdb
 import pytest
+from faker import Faker
 
 from app import demo_data
 from app.demo_data import END, SCHEMA, START, WINNING_CAMPAIGN, generate, write_duckdb
@@ -46,6 +48,28 @@ def test_orders_stay_in_date_range_and_reference_valid_keys(tables: demo_data.Ta
         assert START <= day <= END
         assert customer_id in customer_ids
         assert store_id in store_ids
+
+
+def test_no_order_before_its_customers_signup(tables: demo_data.Tables) -> None:
+    signup = {c[0]: c[5] for c in tables["customers"]}
+    assert all(o[3] >= signup[o[1]] for o in tables["orders"])
+
+
+def test_orders_use_a_duplicate_id_only_after_its_signup() -> None:
+    # One customer per region; North's customer 1 has a duplicate (6) who signs up mid-range.
+    regions = ["North", "South", "East", "West", "Central"]
+    customers = [(i + 1, "n", "e", "Consumer", r, START) for i, r in enumerate(regions)]
+    duplicate_signup = date(2025, 6, 1)
+    customers.append((6, "n", "e", "Consumer", "North", duplicate_signup))
+    true_region = {c[0]: c[4] for c in customers}
+    rng = random.Random(1)
+    stores = demo_data._stores(Faker("en_US"))
+
+    orders = demo_data._orders(rng, 0.05, customers, true_region, {1: 6}, stores)
+
+    duplicate_days = [o[3] for o in orders if o[1] == 6]
+    assert duplicate_days, "the duplicate id should still be used"
+    assert min(duplicate_days) >= duplicate_signup
 
 
 def _orders_per_day(orders: list[tuple], first: date, last: date) -> float:

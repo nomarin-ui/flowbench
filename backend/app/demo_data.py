@@ -257,6 +257,7 @@ def _orders(
     order_days = sorted(rng.choices(days, [_day_weight(d) for d in days], k=count))
 
     duplicate_ids = set(duplicate_of.values())
+    signup = {row[0]: row[5] for row in customers}
     by_region: dict[str, list[int]] = {r: [] for r in REGIONS}
     for row in customers:
         if row[0] not in duplicate_ids:
@@ -274,8 +275,12 @@ def _orders(
         ]
         region = rng.choices(REGIONS, weights)[0]
         customer_id = rng.choice(by_region[region])
+        # Some orders go to the duplicate's id, but never before the duplicate signed up.
+        # rng.random() is always called first so the random sequence stays the same.
         if customer_id in duplicate_of and rng.random() < 0.3:
-            customer_id = duplicate_of[customer_id]
+            duplicate_id = duplicate_of[customer_id]
+            if day >= signup[duplicate_id]:
+                customer_id = duplicate_id
         web_share = 0.15 + 0.15 * progress
         store_id = web[region] if rng.random() < web_share else rng.choice(physical[region])
         if (END - day).days < 10 and rng.random() < 0.5:
