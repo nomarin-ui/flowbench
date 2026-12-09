@@ -148,7 +148,10 @@ flowbench/
 ├── backend/
 │   ├── pyproject.toml    # deps + ruff + pytest config (uv)
 │   ├── uv.lock
-│   ├── app/main.py       # FastAPI app; GET /api/health
+│   ├── app/
+│   │   ├── main.py       # FastAPI app; GET /api/health
+│   │   ├── demo_data.py  # seeded demo data generator (npm run demo-data)
+│   │   └── targets/      # execution targets: base.py (interface), duckdb_target.py
 │   └── tests/
 ├── frontend/             # Vite React-TS app
 │   ├── package.json, vite.config.ts (dev proxy + Vitest config), tsconfig*.json
