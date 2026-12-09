@@ -390,6 +390,11 @@ def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) ->
     assert data["table"]["row_count"] > 5 and len(data["table"]["rows"]) == 5
     assert data["filter_options"][0]["column"] == "region"
     assert data["date_range"][0] >= "2026-01-01"
+    assert "has the highest total revenue" in data["highlights"][0]
+    (quality,) = data["quality"]
+    assert quality["source"] == "this_year" and quality["row_count"] == data["table"]["row_count"]
+    region = next(c for c in quality["columns"] if c["column"] == "region")
+    assert region["empty"] > 0  # the demo data has customers without a region
 
     filtered = client.post("/api/dashboard", json={
         "workflow": workflow, "step": "board", "overview": False,
@@ -398,6 +403,7 @@ def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) ->
     assert filtered["period"]["label"] == "Jun 2026"
     assert [p[0] for p in filtered["charts"][0]["points"]] == ["North"]
     assert filtered["filter_options"] == [] and filtered["date_range"] is None
+    assert filtered["quality"] == []
 
 
 @pytest.mark.parametrize(

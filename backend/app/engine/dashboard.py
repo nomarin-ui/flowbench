@@ -113,6 +113,7 @@ class Sources:
         self.plan, self.step, self.dash, self.target = plan, step, dash, target
         self.filters, self.timeout_s = filters, timeout_s
         self.refs = [f"{s}.{p}" for s, p in plan.steps[step].inputs]
+        self.names = list(plan.checked.steps[step].inputs)  # as written in the workflow
         for name in filters.values:
             if not any(self.column(i, name) for i in range(len(self.refs))):
                 raise DashboardError(f"can't filter on '{name}': no input has that column")
@@ -205,19 +206,23 @@ def dashboard_data(
     timeout_s: float,
 ) -> DashboardData:
     """Everything the dashboard shows for these filters. ``overview`` adds what doesn't depend
-    on the filters (filter lists, date range; highlights and data quality come later)."""
+    on the filters: filter lists, the date range and the data-quality panel."""
     dash = dashboard_plan(plan, step)
     config = plan.checked.steps[step]
     sources = Sources(plan, step, dash, target, filters, timeout_s)
-    data = DashboardData(step, getattr(config, "title", None), sources.refs)
+    data = DashboardData(step, getattr(config, "title", None), sources.names)
     data.period = latest_period(sources)
     data.kpis = kpis(sources, data.period)
     data.charts = [chart_data(sources, chart) for chart in dash.charts]
     if dash.table is not None:
         data.table = table_data(sources, *dash.table, max_rows=max_rows)
+    from app.engine.insights import highlights, quality  # uses this module's helpers
+
+    data.highlights = highlights(sources, data)
     if overview:
         data.filter_options = [filter_options(sources, name) for name in dash.filters]
         data.date_range = date_range(sources)
+        data.quality = quality(sources)
     return data
 
 

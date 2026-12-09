@@ -13,13 +13,16 @@ import yaml
 
 from app.engine.compiler import CompileError
 from app.engine.dashboard import (
+    ChartData,
     DashboardData,
     DashboardError,
     Filters,
+    Sources,
     complete_period,
     dashboard_data,
 )
 from app.engine.graph import check_workflow
+from app.engine.insights import quality, stand_out_periods, top_and_bottom
 from app.engine.planner import Plan, plan_workflow
 from app.engine.runner import parse_refs
 from app.engine.tools.base import PlanContext
@@ -47,17 +50,23 @@ def target(tmp_path_factory: pytest.TempPathFactory) -> DuckDBTarget:
                     WHEN i % 4 = 0 THEN 'North' WHEN i % 4 = 1 THEN 'South'
                     WHEN i % 4 = 2 THEN 'East' ELSE 'West' END AS region,
                (10 + i % 7)::DECIMAL(10, 2) AS amount,
-               CASE WHEN i % 97 = 0 THEN -1 ELSE 1 + i % 3 END AS qty
+               CASE WHEN i % 97 = 0 THEN -1 WHEN i = 500 THEN 1000 ELSE 1 + i % 3 END AS qty
         FROM range(1, 1821) t(i)"""
     )
+    # 40 people; #12 has #1's e-mail, #13's e-mail starts with a space, #40 is in twice,
+    # #7 signed up in 2099, #9 has a negative and #10 a huge score.
     con.execute(
-        """CREATE TABLE s.people AS SELECT * FROM (VALUES
-            (1, 'ann@x.org', 'Ann'), (2, 'bob@x.org', 'Bob'), (3, 'cid@x.org', 'Cid'),
-            (4, 'dee@x.org', 'Dee'), (5, 'eve@x.org', 'Eve'), (6, 'fay@x.org', 'Fay'),
-            (7, 'gus@x.org', 'Gus'), (8, 'hal@x.org', 'Hal'), (9, 'ivy@x.org', 'Ivy'),
-            (10, 'jo@x.org', 'Jo'), (11, 'kim@x.org', 'Kim'), (12, 'ann@x.org', 'Ann'),
-            (13, ' lee@x.org', 'Lee'), (12, 'ann@x.org', 'Ann')
-        ) t(person_id, email, name)"""
+        """CREATE TABLE s.people AS
+        SELECT i AS person_id,
+               CASE WHEN i = 12 THEN 'p1@x.org' WHEN i = 13 THEN ' p13@x.org'
+                    ELSE 'p' || i || '@x.org' END AS email,
+               'Person ' || i AS name,
+               CASE WHEN i = 7 THEN DATE '2099-01-01' ELSE DATE '2020-01-01' + i::INT END AS signup,
+               CASE WHEN i = 9 THEN -3 WHEN i = 10 THEN 5000 ELSE 50 + i % 9 END AS score,
+               CASE WHEN i % 8 = 0 THEN NULL ELSE 'x' END AS note
+        FROM range(1, 41) t(i)
+        UNION ALL
+        SELECT 40, 'p40@x.org', 'Person 40', DATE '2020-01-01' + 40, 50 + 40 % 9, NULL"""
     )
     con.close()
     return DuckDBTarget({"d": db})
@@ -412,3 +421,100 @@ def test_a_dashboard_with_problems_is_refused(target: DuckDBTarget) -> None:
         dashboard_data(plan, "board", target, Filters(), overview=True, max_rows=1, timeout_s=1)
     with pytest.raises(DashboardError, match="not a dashboard"):
         dashboard_data(plan, "sales", target, Filters(), overview=True, max_rows=1, timeout_s=1)
+
+
+# ---------------------------------------------------------------- highlights
+
+
+def bars(points: list, function: str = "sum", total: int | None = None) -> ChartData:
+    return ChartData("total amount", "bar", "region", "string", function, "amount",
+                     points, total if total is not None else len(points))  # fmt: skip
+
+
+def test_top_and_bottom_with_share() -> None:
+    chart = bars([("North", 50), ("South", 30), (None, 15), ("East", 5)])
+    assert top_and_bottom(chart) == [
+        "North has the highest total amount: 50 (50% of the total).",
+        "East has the lowest total amount: 5.",
+    ]
+
+
+def test_top_and_bottom_rules() -> None:
+    assert top_and_bottom(bars([("a", 2), ("b", 1)])) == []  # fewer than 3 categories
+    shown_only = bars([("a", 3), ("b", 2), ("c", 1)], total=30)  # lowest isn't shown
+    assert top_and_bottom(shown_only) == ["a has the highest total amount: 3."]
+    averages = bars([("a", 3.5), ("b", 2.25), ("c", 1)], function="avg")  # no share
+    assert top_and_bottom(averages)[0] == "a has the highest total amount: 3.50."
+
+
+def test_stand_out_periods() -> None:
+    months = [dt.date(2025, m, 1) for m in range(1, 9)]
+    values = [100, 104, 98, 101, 250, 99, 103, 20]
+    chart = ChartData("revenue", "line", "day", "date", "sum", "amount",
+                      list(zip(months, values, strict=True)))  # fmt: skip
+    assert stand_out_periods(chart, "month") == [
+        "May 2025 stands out: revenue 250, well above the usual 100 per month.",
+        "Aug 2025 stands out: revenue 20, well below the usual 100 per month.",
+    ]
+    small = [100, 104, 98, 101, 115, 99, 103, 100]  # a clear z-score, but only 15% off
+    chart.points = list(zip(months, small, strict=True))
+    assert stand_out_periods(chart, "month") == []
+
+
+def test_biggest_mover_and_highlights_in_the_response(target: DuckDBTarget) -> None:
+    by_region = [{"x": "region", "measure": {"sum": "amount"}}]
+    data = data_for(target, {"date": {"column": "day"}, "charts": by_region})
+    changes = {}
+    for region in ("North", "South", "East", "West"):
+        march = total([r for r in in_month(SALES, 2026, 3) if r["region"] == region])
+        february = total([r for r in in_month(SALES, 2026, 2) if r["region"] == region])
+        changes[region] = float((march - february) / february)
+    order = [p[0] for p in data.charts[0].points if p[0] is not None]
+    region = max(order, key=lambda r: abs(changes[r]))  # max keeps the first of a tie
+    moved = changes[region]
+    top = order[0]
+    assert data.highlights[0].startswith(f"{top} has the highest total amount")
+    assert data.highlights[-1] == (
+        f"{region}: total amount rose {moved * 100:.0f}% in Mar 2026 compared with Feb 2026, "
+        "the biggest change by region."
+    )
+
+
+# ---------------------------------------------------------------- data quality
+
+
+def test_quality_finds_each_kind_of_problem(target: DuckDBTarget) -> None:
+    plan = make_plan(target, {"board": {"tool": "dashboard", "inputs": ["people", "sales"]}})
+    dash = plan.steps["board"].planned.state["dashboard"]
+    sources = Sources(plan, "board", dash, target, Filters({"region": ["North"]}), 10)
+    people, sales = quality(sources, today=dt.date(2026, 12, 9))
+    assert (people.source, people.row_count, people.duplicate_rows) == ("people", 41, 1)
+    found = {c.column: (c.empty, c.problems) for c in people.columns}
+    assert found["email"] == (0, [
+        "2 values repeat an earlier one in a column that is otherwise unique (e.g. 'p1@x.org')",
+        "1 value starts or ends with a space (e.g. ' p13@x.org')",
+    ])  # fmt: skip
+    assert found["person_id"] == (0, [
+        "1 value repeats an earlier one in a column that is otherwise unique (e.g. '40')",
+    ])  # fmt: skip
+    assert found["signup"] == (0, ["1 date in the future (latest 2099-01-01)"])
+    assert (
+        found["score"][1][0]
+        == "1 negative value (lowest -3) in a column that is otherwise 0 or more"
+    )  # noqa: E501
+    assert len(found["score"][1]) == 1  # 5000 is far out, but 1 of 41 isn't rare
+    assert found["note"] == (6, [])
+    # Not filtered: the region filter doesn't apply to the data-quality panel.
+    assert sales.row_count == 1820
+    qty = next(c for c in sales.columns if c.column == "qty")
+    assert qty.problems == [
+        "18 negative values (lowest -1) in a column that is otherwise 0 or more",
+        "1 value far outside the usual range (below -5 or above 9)",
+    ]
+
+
+def test_far_values_are_reported_only_when_rare(target: DuckDBTarget) -> None:
+    plan = make_plan(target, {"board": {"tool": "dashboard", "inputs": ["sales"]}})
+    dash = plan.steps["board"].planned.state["dashboard"]
+    (report,) = quality(Sources(plan, "board", dash, target, Filters(), 10))
+    assert [c.problems for c in report.columns if c.column in ("amount", "day")] == [[], []]

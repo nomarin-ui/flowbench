@@ -210,6 +210,20 @@ class FilterOptionsOut(BaseModel):
     more: bool = Field(description="there are more values than listed")
 
 
+class ColumnQualityOut(BaseModel):
+    column: str
+    type: str
+    empty: int = Field(description="empty (NULL) values")
+    problems: list[str] = Field(description="other findings, as short sentences")
+
+
+class QualityOut(BaseModel):
+    source: str = Field(description="the input (step or step.port)")
+    row_count: int
+    duplicate_rows: int = Field(description="rows that repeat another row exactly")
+    columns: list[ColumnQualityOut]
+
+
 class DashboardOut(BaseModel):
     step: str
     title: str | None
@@ -220,6 +234,8 @@ class DashboardOut(BaseModel):
     table: TableDataOut | None
     filter_options: list[FilterOptionsOut] = Field(description="only with `overview`")
     date_range: tuple[Any, Any] | None = Field(description="only with `overview`")
+    highlights: list[str] = Field(description="rule-based sentences for the current filters")
+    quality: list[QualityOut] = Field(description="per input, not filtered; only with `overview`")
 
 
 def dashboard_out(data: DashboardData) -> DashboardOut:
@@ -254,4 +270,10 @@ def dashboard_out(data: DashboardData) -> DashboardOut:
         ],
         date_range=(json_value(data.date_range[0]), json_value(data.date_range[1]))
         if data.date_range else None,
+        highlights=data.highlights,
+        quality=[
+            QualityOut(source=q.source, row_count=q.row_count, duplicate_rows=q.duplicate_rows,
+                       columns=[ColumnQualityOut(**vars(c)) for c in q.columns])
+            for q in data.quality
+        ],
     )  # fmt: skip
