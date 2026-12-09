@@ -1,28 +1,41 @@
 import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, expect, test, vi } from 'vitest'
+
 import App from './App.tsx'
+
+beforeAll(() => {
+  // React Flow measures elements; jsdom doesn't, so give it a no-op ResizeObserver.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+})
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
 
-test('shows that the backend is up when /api/health returns ok', async () => {
-  const fetchMock = vi
-    .fn()
-    .mockResolvedValue(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }))
+test('starts with an empty workflow and lists saved ones', async () => {
+  const fetchMock = vi.fn((url: string) => {
+    const body = url.startsWith('/api/workflows')
+      ? [{ name: 'revenue-by-region', description: null, error: null }]
+      : { ok: true, issues: [], steps: {} }
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }))
+  })
   vi.stubGlobal('fetch', fetchMock)
 
   render(<App />)
 
-  expect(await screen.findByText('Backend is up')).toBeTruthy()
-  expect(fetchMock).toHaveBeenCalledWith('/api/health')
+  expect(screen.getByDisplayValue('untitled')).toBeTruthy()
+  expect(screen.getByText('Select a step to see its data.')).toBeTruthy()
+  expect(await screen.findByRole('option', { name: 'revenue-by-region' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Run' })).toHaveProperty('disabled', true)
 })
 
-test('shows that the backend is unreachable when the request fails', async () => {
+test('shows when the backend is unreachable', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')))
-
   render(<App />)
-
-  expect(await screen.findByText('Backend is unreachable')).toBeTruthy()
+  expect(await screen.findByText(/backend is unreachable/i)).toBeTruthy()
 })

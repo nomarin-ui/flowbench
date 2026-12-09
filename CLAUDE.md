@@ -141,6 +141,13 @@ and caching; undo; anything Databricks.
   use `con.execute(sql).fetchone()` for one-off results.
 - **Demo data** lives in `data/demo.duckdb` (gitignored); regenerate with `npm run demo-data`.
   Generator: `backend/app/demo_data.py`. Keys are named `<entity>_id` in every table.
+- **React Flow v13** (`@xyflow/react`): `onNodesChange` gets a `NodeChangeset` (use
+  `changes.applyTo(nodes)`, iterate it for the individual changes); there is no
+  `applyNodeChanges`. Keep the React Flow attribution visible.
+- **Frontend state:** the `Workflow` object (same JSON shape as the API) is the single source
+  of truth; canvas nodes/edges are rebuilt from it (`canvasGraph.ts`). All edits are pure
+  functions in `workflow.ts` that return a new workflow. oxlint forbids `setState` in effects
+  and non-component exports from `.tsx` files (fast refresh), so helpers live in `.ts` files.
 
 ## Known limitations (revisit before Phase 3)
 
@@ -177,7 +184,9 @@ flowbench/
 ├── frontend/             # Vite React-TS app
 │   ├── package.json, vite.config.ts (dev proxy + Vitest config), tsconfig*.json
 │   ├── .oxlintrc.json, .prettierrc.json
-│   └── src/              # App.tsx, tests next to components as *.test.tsx
+│   └── src/              # App.tsx (top bar, state), Canvas.tsx, StepNode.tsx, Palette.tsx,
+│                         # ResultPanel.tsx; api.ts (typed client), workflow.ts (edits),
+│                         # canvasGraph.ts, usePreviews.ts (D33 cache); tests as *.test.ts(x)
 ├── docs/architecture.md
 ├── scripts/              # helper scripts (demo data generator in Phase 1)
 ├── workflows/            # workflow YAML files (Phase 1, D6)
