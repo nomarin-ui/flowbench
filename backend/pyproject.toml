@@ -1,0 +1,30 @@
+[project]
+name = "flowbench-backend"
+version = "0.1.0"
+description = "Flowbench API and workflow engine"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.166.0",
+    "pyyaml>=6.0.4",
+    "uvicorn>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

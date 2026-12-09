@@ -1,0 +1,143 @@
+# CLAUDE.md
+
+Guidance for Claude (and humans) working in this repository. Keep it up to date as we go.
+
+## Project summary
+
+Flowbench is an internal, browser-based, drag-and-drop data workflow tool inspired by
+Alteryx Designer. A user picks input tables, builds a visual workflow of steps (filter, join,
+formula, summarize…) on a canvas, sees a preview grid under every step, and gets an
+interactive dashboard as the output. Workflows are plain YAML files, compiled to a single SQL
+query and run where the data lives: DuckDB for demo data and local files now, Azure Databricks
+in a later phase.
+
+**Source of truth:** [docs/architecture.md](docs/architecture.md) for scope, stack,
+components, workflow file format, tool set, demo data plan and the phased roadmap.
+
+## Stack (from the architecture doc)
+
+- **Frontend:** React + TypeScript, React Flow (canvas), TanStack Table (preview grid),
+  ECharts or Vega-Lite (dashboard; to be decided in the Phase 2 plan)
+- **Backend:** Python, FastAPI
+- **Engine:** planner (Python), SQL compiler (SQLGlot, DuckDB dialect now, Databricks later),
+  Polars fallback (later)
+- **Execution:** DuckDB (in-process) now; Databricks SQL warehouse in Phase 3
+- **Demo data:** Python generator using Faker with seeded randomness
+- **Later phases:** PostgreSQL/SQLite metadata DB, Parquet result cache, Docker /
+  docker compose, Entra ID, Key Vault
+
+### Tooling (agreed in Phase 0)
+
+| Area | Backend (Python 3.13) | Frontend (Node 24) |
+| --- | --- | --- |
+| Package manager | uv (`backend/pyproject.toml`, `backend/uv.lock`) | npm (`package-lock.json`) |
+| Runtime libraries | FastAPI, uvicorn, PyYAML | React (Vite react-ts template: Vite ^8.4, TypeScript ~7.0) |
+| Tests | pytest + httpx2 (for FastAPI's `TestClient`) | Vitest + @testing-library/react (+ its peer @testing-library/dom) + jsdom |
+| Lint | Ruff (`ruff check`) | oxlint (run with `--deny-warnings`) |
+| Format | Ruff (`ruff format`) | Prettier |
+| Type checker | none for now (revisit later) | `tsc -b` runs as part of `npm run build` |
+| Root | `concurrently` runs both dev servers from the repo root `package.json` | |
+
+In development, the Vite dev server forwards `/api/*` to the backend on port 8000, so no CORS
+setup is needed.
+
+## How we work together (important)
+
+I want to stay in control of the decisions. You do the implementation; I make the calls.
+
+You MUST stop and ask me before:
+- choosing or changing any technology, framework or library that is not named in
+  docs/architecture.md (including adding any new dependency, even a small one)
+- changing the architecture, folder structure, API design, workflow file format,
+  database schema or the SQL compilation approach after we have agreed on it
+- choosing between two or more reasonable approaches where the choice affects more than
+  one file or will be hard to change later
+- anything involving credentials, secrets, authentication, Azure or Databricks
+- deleting or rewriting a large part of existing code
+- going beyond the scope of the current phase, even if it seems helpful
+
+When you ask, give me the options (2–3 max), the trade-offs in a few lines each, and your
+recommendation. Then wait for my answer. Do not guess and continue.
+
+Small, local decisions (variable names, helper functions, styling details inside a
+component, test cases) you can make yourself, but mention notable ones in your summary.
+
+Working rules:
+- Work in small steps. Before each phase, show me a short plan (files you will create,
+  in what order, how we will test it) and wait for my approval.
+- After each step: run the tests and the linter, make sure the app still starts, and make
+  a git commit with a clear message. Never commit secrets or .env files.
+- At the end of every step, give me a short summary: what you built, how I can try it
+  (exact commands), and any open questions.
+- If something fails or is unclear in the architecture doc, stop and ask; don't invent
+  requirements.
+- Keep it simple. Prefer fewer files and fewer dependencies. This is a small team project.
+- Never copy Alteryx names, icons or branding. We recreate functionality only.
+
+## Decisions log
+
+Agreed with the project owner; change only after asking.
+
+| # | Date | Decision |
+| --- | --- | --- |
+| D1 | 2026-12-09 | The architecture doc lives at `docs/architecture.md`. |
+| D2 | 2026-12-09 | The 8 core tools for Phase 1 are **Input, Select, Filter, Formula, Join, Union, Summarize, Sort**. There is no Browse tool; the preview grid under every step covers it. |
+| D3 | 2026-12-09 | **Expressions** (Formula, Filter) are SQL expressions in Phase 1, with Alteryx-style syntax (`IF … THEN … ELSE … ENDIF`, `[Field]`) added later as a translation layer. Only a **single expression** is accepted: SQLGlot is used to reject anything else (DDL, DML, SELECT/subqueries, semicolons / multiple statements) and to validate column names. The rejections must have tests. |
+| D4 | 2026-12-09 | **Multi-output tools** are referenced as `step.port` (e.g. `joined.left`, `filtered.false`). A plain step name means that step's default output. |
+| D5 | 2026-12-09 | **Phase 1 inputs:** demo DuckDB tables plus CSV. No Excel yet. |
+| D6 | 2026-12-09 | **Workflow storage (Phase 1):** YAML files in a `workflows/` folder on disk. No metadata DB yet. |
+| D7 | 2026-12-09 | **Runs are synchronous** in Phase 1. No background workers and no Parquet cache yet. |
+| D8 | 2026-12-09 | Query execution sits behind a small **execution target interface**. DuckDB is the only implementation for now, so a Databricks target can be added in Phase 3 without touching the planner or compiler. |
+| D9 | 2026-12-09 | Dashboard chart library: leaning towards ECharts, but **ask again in the Phase 2 plan**. |
+| D10 | 2026-12-09 | **Git:** one branch per phase (e.g. `phase-0-setup`) with a commit per step on that branch. The project owner reviews and merges to `main`. **Never merge without explicit OK.** |
+| D11 | 2026-12-09 | Use **npm** (pnpm is not installed). Do not install new global tools without asking. |
+| D12 | 2026-12-09 | Tooling and one-command startup approved as listed under *Tooling*. `npm run dev` uses `concurrently`. **Commit all lockfiles** (`backend/uv.lock`, `frontend/package-lock.json`, root `package-lock.json`). |
+| D13 | 2026-12-09 | **PyYAML** is approved for Phase 1. Always load workflow files with **`yaml.safe_load`, never `yaml.load`**. |
+| D14 | 2026-12-09 | **No type checker** for Python for now; revisit later. |
+| D15 | 2026-12-09 | Frontend linter is **oxlint** (the Vite template default), not ESLint. We can move to ESLint later if we need a plugin oxlint doesn't support. |
+| D16 | 2026-12-09 | Backend test client uses **httpx2** instead of httpx, because Starlette deprecated httpx in `TestClient`. pytest must run without that deprecation warning. |
+
+## Scope
+
+- Current phase: **Phase 0 (project setup)**, on branch `phase-0-setup`.
+- Do **not** start Phase 3 (Databricks, Entra ID) or anything later until explicitly told.
+
+## Folder layout
+
+```
+flowbench/
+├── CLAUDE.md, README.md, .env.example, .gitignore, .gitattributes, .editorconfig
+├── package.json          # root scripts only (dev/test/lint/format); devDependency: concurrently
+├── backend/
+│   ├── pyproject.toml    # deps + ruff + pytest config (uv)
+│   ├── uv.lock
+│   ├── app/main.py       # FastAPI app; GET /api/health
+│   └── tests/
+├── frontend/             # Vite React-TS app
+│   ├── package.json, vite.config.ts (dev proxy + Vitest config), tsconfig*.json
+│   ├── .oxlintrc.json, .prettierrc.json
+│   └── src/              # App.tsx, tests next to components as *.test.tsx
+├── docs/architecture.md
+├── scripts/              # helper scripts (demo data generator in Phase 1)
+├── workflows/            # workflow YAML files (Phase 1, D6)
+└── data/                 # generated local data, e.g. the DuckDB file (gitignored)
+```
+
+The backend layout for Phase 1 (`app/engine/`, `app/targets/`, `app/api/`) is proposed in the
+Phase 1 plan.
+
+## Commands
+
+Run from the repo root. Requires Node 24+ and uv; nothing is installed globally.
+
+| Task | Command |
+| --- | --- |
+| Install everything | `npm run setup` |
+| Run both (API :8000, web :5173) | `npm run dev` |
+| Run one side | `npm run dev:api` / `npm run dev:web` |
+| Test both | `npm test` (`npm run test:api` / `npm run test:web`) |
+| Lint both | `npm run lint` (`npm run lint:api` / `npm run lint:web`) |
+| Auto-format both | `npm run format` |
+| Frontend production build | `npm run build --prefix frontend` |
+| Add a backend dependency | `uv add <pkg> --directory backend` (ask first) |
+| Add a frontend dependency | `npm install <pkg> --prefix frontend` (ask first) |
