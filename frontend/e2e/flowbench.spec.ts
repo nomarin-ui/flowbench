@@ -24,6 +24,18 @@ const dataArea = (page: Page) => page.getByRole('region', { name: 'Data' })
 const runButton = (page: Page) => page.getByRole('button', { name: /^(Run|Running…)$/ })
 const rowCount = (page: Page) => dataArea(page).getByText(/^[\d.,\s]+ rows/)
 
+/** Every demo step is completely visible on the canvas. */
+async function allStepsVisible(page: Page) {
+  await expect
+    .poll(async () => {
+      for (const name of DEMO_STEPS) {
+        if (!(await inside(node(page, name), page.locator('.canvas')))) return `${name} is cut off`
+      }
+      return 'all visible'
+    })
+    .toBe('all visible')
+}
+
 /** Click a step, after fitting the view like a user would when steps are out of sight. */
 async function clickStep(page: Page, name: string) {
   await page.locator('.react-flow__controls-fitview').click()
@@ -81,22 +93,16 @@ test('2. the demo: open it from the hint and see the data of every step', async 
   await page.goto('/')
   await page.getByRole('button', { name: 'Open the demo' }).click()
   await expect(node(page, 'ranked')).toBeVisible()
-  // All steps fit on screen after opening.
-  const canvas = page.locator('.canvas')
-  await expect
-    .poll(async () => {
-      for (const name of DEMO_STEPS) if (!(await inside(node(page, name), canvas))) return name
-      return 'all inside'
-    })
-    .toBe('all inside')
+  // All steps fit on screen after opening, and stay visible whatever is selected.
+  await allStepsVisible(page)
   await shot(page, '2-demo-opened')
 
   for (const name of DEMO_STEPS) {
-    // With the settings panel open the canvas is narrower, so some steps are out of sight.
-    await clickStep(page, name)
+    await node(page, name).click()
     await expect(dataArea(page).getByRole('strong')).toHaveText(name)
     await expect(rowCount(page)).toBeVisible()
     await expect(dataArea(page).locator('.grid tbody tr').first()).toBeVisible()
+    await allStepsVisible(page)
     await shot(page, `2-step-${name}`)
   }
 
@@ -116,6 +122,9 @@ test('3. nothing selected: a clear message, and Run says why it is unavailable',
   await expect(dataArea(page)).toContainText('open a workflow, to get started')
   await openDemo(page)
   await expect(dataArea(page)).toHaveText('Click a step on the canvas to see its data.')
+  await expect(page.getByRole('complementary', { name: 'Step settings' })).toHaveText(
+    'Select a step to see its settings.',
+  )
   await expect(runButton(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(runButton(page)).toHaveAttribute('title', 'Select a step on the canvas first')
   await shot(page, '3-nothing-selected')
@@ -145,7 +154,7 @@ test('4. a typo: plain errors, a blocked step points at it, fixing it refreshes 
   await expect(runButton(page)).toHaveAttribute('title', /"this_year" can’t run: unknown column/)
   await shot(page, '4-typo')
 
-  await clickStep(page, 'by_region')
+  await node(page, 'by_region').click()
   await expect(alert).toContainText('A step before this one (this_year) has a problem')
   await expect(runButton(page)).toHaveAttribute('title', 'Fix "this_year" first')
   await shot(page, '4-blocked')

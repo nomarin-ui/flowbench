@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    strictPort: true, // never move to another port: `npm run stop` clears old servers
     // Forward API calls to the FastAPI backend, so no CORS setup is needed in development.
     // FLOWBENCH_API_URL lets the e2e tests point at their own backend.
     proxy: {

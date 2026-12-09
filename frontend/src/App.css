@@ -283,7 +283,8 @@
 /* ---------------------------------------------------------------- config panel */
 
 .config {
-  width: 340px;
+  width: 360px;
+  box-sizing: border-box;
   background: var(--panel);
   border-left: 1px solid var(--line);
   overflow-y: auto;
@@ -291,6 +292,15 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.config-empty {
+  justify-content: center;
+  text-align: center;
+}
+
+.config-empty .hint {
+  font-size: 14px;
 }
 
 .config-header {
@@ -348,22 +358,33 @@
   flex: 1 1 80px;
 }
 
-/* Calculation rows: name = function on the first line, column and buttons on the second. */
+/* Calculation rows read as one line: [output name] = [function] of [column]. */
 .measure-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
 }
 
-.measure-row > :nth-child(4) {
-  grid-column: 1 / 4;
+.measure-row > select,
+.measure-row input {
+  width: 100%;
+  font-size: 12px;
 }
 
-.measure-row > :nth-child(5) {
-  grid-column: 4;
+.measure-row .row-buttons button {
+  padding: 1px 4px;
+  font-size: 11px;
 }
 
 .measure-row > .field-issues {
   grid-column: 1 / -1;
+}
+
+.measure-captions {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: -2px;
 }
 
 .config-row .field-issues {

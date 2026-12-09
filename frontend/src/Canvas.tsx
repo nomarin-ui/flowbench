@@ -47,8 +47,12 @@ interface CanvasProps {
 /** The workflow canvas. The workflow is the source of truth; nodes and edges follow it. */
 const IN_VIEW_MARGIN = 24
 // Room around the steps when fitting; more on the left, where the zoom buttons are.
+// React Flow's default minimum zoom (0.5) is too large to show a long workflow: fitting then
+// cuts steps off, so allow zooming out further.
+const MIN_ZOOM = 0.2
 const FIT_VIEW = {
   padding: { top: '24px', bottom: '24px', left: '64px', right: '32px' },
+  minZoom: MIN_ZOOM,
   maxZoom: 1.2,
 } as const
 
@@ -80,7 +84,7 @@ export function Canvas({ workflow, plan, selected, fitRequest, onChange, onSelec
     setEdges(toEdges(workflow).map((e) => ({ ...e, selected: selectedEdges.has(e.id) })))
   }
 
-  // Track the canvas size: it changes when the settings panel opens or closes.
+  // Track the canvas size: it changes when the getting started hint wraps, shows or hides.
   useEffect(() => {
     const el = box.current
     if (!el) return
@@ -91,15 +95,24 @@ export function Canvas({ workflow, plan, selected, fitRequest, onChange, onSelec
     return () => observer.disconnect()
   }, [])
 
-  // Fit all steps on screen when a workflow is opened, once its steps have been measured.
+  // Fit all steps on screen when a workflow is opened, once its steps have been measured. Until
+  // the user pans, zooms or drags, fit again whenever the canvas changes size (the hint above it
+  // can wrap or close), so the first view always shows every step.
   const fitted = useRef(-1)
+  const autoFit = useRef(false)
+  const lastSize = useRef(size)
   useEffect(() => {
-    if (fitted.current === fitRequest || !nodesReady) return
+    const resized = lastSize.current !== size
+    lastSize.current = size
+    if (!nodesReady || size.width === 0) return
+    const newRequest = fitted.current !== fitRequest
+    if (!newRequest && !(resized && autoFit.current)) return
     const measured = Object.keys(workflow.steps).every((id) => getInternalNode(id)?.measured.width)
     if (!measured) return
     fitted.current = fitRequest
-    void fitView({ ...FIT_VIEW, duration: 200 })
-  }, [fitRequest, nodesReady, workflow, getInternalNode, fitView])
+    autoFit.current = true
+    void fitView({ ...FIT_VIEW, duration: newRequest ? 200 : 0 })
+  }, [fitRequest, nodesReady, size, workflow, getInternalNode, fitView])
 
   // Keep the selected step in view, e.g. after the settings panel made the canvas narrower.
   useEffect(() => {
@@ -197,6 +210,11 @@ export function Canvas({ workflow, plan, selected, fitRequest, onChange, onSelec
         edges={edges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
+        onMoveStart={(event) => {
+          // A pan or zoom by the user (not by fitView): stop fitting automatically.
+          if (event) autoFit.current = false
+        }}
+        onNodeDragStart={() => (autoFit.current = false)}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         isValidConnection={isValidConnection}
@@ -206,6 +224,7 @@ export function Canvas({ workflow, plan, selected, fitRequest, onChange, onSelec
         forceColorMode="light"
         fitView
         fitViewOptions={FIT_VIEW}
+        minZoom={MIN_ZOOM}
       >
         <Background gap={16} />
         <Controls showInteractive={false} />

@@ -120,6 +120,8 @@ Agreed with the project owner; change only after asking.
 | D35 | 2026-12-09 | **The data area explains itself:** selecting a step shows its data (cached or run at once); after an edit the selected step refreshes by itself about 1 s later (once validation is up to date); Run refreshes on demand. Loading shows a spinner; problems, blocked steps and failed runs are explained in plain words in the data area; Run's tooltip says what it does or why it is unavailable (`aria-disabled`, so the tooltip shows). Amends D33 (on demand only). |
 | D36 | 2026-12-09 | **Canvas:** always light (also in system dark mode); opening a workflow fits all steps on screen; the selected step is kept in view when the settings panel narrows the canvas. A dismissible **Getting started** hint (remembered in `localStorage`, back via **?**). SQL opens in a box below its toggle inside the data area (max ~40%, scrolls, Copy button). |
 | D37 | 2026-12-09 | **End-to-end tests:** `@playwright/test` in the installed Microsoft Edge (`channel: 'msedge'`, no browser download), `npm run e2e`, at 1366×657 (a 1366×768 screen minus browser bars), one test in dark mode. Own servers on ports 8099/5199 with small demo data and a copy of `workflows/` (Vite runs with `--bypass-lock` so it can run next to `npm run dev`). Screenshots in `frontend/e2e-results/` (gitignored). |
+| D38 | 2026-12-09 | **Settings panel always visible** at a fixed width (360 px); with nothing selected it says "Select a step to see its settings." so the canvas width never changes. Fit on open stays; the canvas re-fits on resize until the user pans, zooms or drags. Min zoom 0.2. Summarize rows read as one line: `[output name] = [function] of [column]` with captions. |
+| D39 | 2026-12-09 | **Strict dev ports:** web 5173, API 8000. `scripts/check-ports.mjs` fails with "Port N is in use … Run `npm run stop` first." **`npm run stop`** (`scripts/stop.mjs`) stops only Flowbench processes (command line contains the repo path) on 5173/5174/8000 and orphaned uvicorn reload workers. The backend worker exits when its parent dies (`exit_with_parent` in `app/main.py`). |
 
 ## Phase 1 plan (approved 2026-12-09)
 
@@ -158,6 +160,16 @@ and caching; undo; anything Databricks.
   of truth; canvas nodes/edges are rebuilt from it (`canvasGraph.ts`). All edits are pure
   functions in `workflow.ts` that return a new workflow. oxlint forbids `setState` in effects
   and non-component exports from `.tsx` files (fast refresh), so helpers live in `.ts` files.
+- **Windows + uvicorn `--reload`:** the port belongs to the reloader process; the worker is a
+  plain `python.exe … spawn_main(parent_pid=N)` without the repo path in its command line.
+  Killing only the reloader used to leave the worker running and still answering; a second
+  uvicorn can also bind the same port on Windows. Hence `exit_with_parent` and `npm run stop`.
+  Never stop processes you didn't start (the owner often runs their own `npm run dev`).
+- **Vitest "failed to find the runner / current suite" (every test file fails):** caused by a
+  lower-case drive letter. Started from a folder spelled `c:\...`, npm loads the Vitest CLI from
+  `file:///c:/...` while the workers load `file:///C:/...`; Node sees two modules. Fixed by
+  `frontend/vitest.mjs`, which `npm test` uses to start Vitest via the `C:` spelling. Plain
+  `npx vitest` from a `c:\` folder still fails: use `npm test` (`-- <file>` for one file).
 
 ## Known limitations (revisit before Phase 3)
 
@@ -198,6 +210,7 @@ flowbench/
 ├── frontend/             # Vite React-TS app
 │   ├── package.json, vite.config.ts (dev proxy + Vitest config), tsconfig*.json
 │   ├── playwright.config.ts, e2e/ (end-to-end tests, npm run e2e; results in e2e-results/)
+│   ├── vitest.mjs        # starts Vitest for npm test (Windows drive-letter fix)
 │   ├── .oxlintrc.json, .prettierrc.json
 │   └── src/              # App.tsx (top bar, state), Canvas.tsx, StepNode.tsx, Palette.tsx,
 │                         # ResultPanel.tsx (data area), GettingStarted.tsx, status.ts (can it run?), ConfigPanel.tsx + ToolForms.tsx (settings);
@@ -205,7 +218,7 @@ flowbench/
 │                         # api.ts (typed client), workflow.ts (edits), config.ts (form helpers),
 │                         # canvasGraph.ts, usePreviews.ts (D33 cache); tests as *.test.ts(x)
 ├── docs/architecture.md
-├── scripts/              # helper scripts (demo data generator in Phase 1)
+├── scripts/              # check-ports.mjs (strict dev ports), stop.mjs (npm run stop)
 ├── workflows/            # workflow YAML files (Phase 1, D6)
 └── data/                 # generated local data, e.g. the DuckDB file (gitignored)
 ```
@@ -223,6 +236,8 @@ Run from the repo root. Requires Node 24+ and uv; nothing is installed globally.
 | Generate demo data (`data/demo.duckdb`) | `npm run demo-data` |
 | Run both (API :8000, web :5173) | `npm run dev` |
 | Run one side | `npm run dev:api` / `npm run dev:web` |
+| Stop leftover dev servers | `npm run stop` |
+| End-to-end tests (Edge) | `npm run e2e` |
 | Test both | `npm test` (`npm run test:api` / `npm run test:web`) |
 | Lint both | `npm run lint` (`npm run lint:api` / `npm run lint:web`) |
 | Auto-format both | `npm run format` |

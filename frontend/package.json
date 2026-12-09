@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "node vitest.mjs run",
     "lint": "oxlint --deny-warnings && prettier --check .",
     "format": "prettier --write .",
     "e2e": "playwright test"

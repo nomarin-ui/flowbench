@@ -73,11 +73,13 @@ export function FieldIssues({ issues }: { issues: IssueOut[] }) {
 export function CommitInput({
   value,
   label,
+  placeholder,
   check,
   onCommit,
 }: {
   value: string
   label: string
+  placeholder?: string
   check: (value: string) => string | null
   onCommit: (value: string) => void
 }) {
@@ -99,6 +101,7 @@ export function CommitInput({
       <input
         aria-label={label}
         value={draft}
+        placeholder={placeholder}
         aria-invalid={error ? true : undefined}
         spellCheck={false}
         onChange={(e) => setDraft(e.target.value)}
@@ -632,6 +635,7 @@ function SummarizeForm({ config, issues, columns, onChange }: FormProps) {
       { name: uniqueName(measureName('count', column), names), function: 'count', column },
     ])
   }
+  const autoNamed = measures.some((m) => m.name === measureName(m.function, m.column))
   const freeGroup = (cols ?? []).find((c) => !groups.some((g) => sameName(g, c.name)))
 
   return (
@@ -667,13 +671,33 @@ function SummarizeForm({ config, issues, columns, onChange }: FormProps) {
           + Add group column
         </button>
       </Section>
-      <Section title="Calculate" issues={rest} hint={cols ? undefined : NOT_CONNECTED}>
+      <Section
+        title="Calculate"
+        issues={rest}
+        hint={
+          cols
+            ? autoNamed
+              ? 'An output name follows its function and column until you type your own.'
+              : undefined
+            : NOT_CONNECTED
+        }
+      >
+        {measures.length > 0 && (
+          <div className="measure-row measure-captions" aria-hidden="true">
+            <span>Output name</span>
+            <span />
+            <span>Function</span>
+            <span />
+            <span>Column</span>
+          </div>
+        )}
         {measures.map((m, i) => (
-          <div key={i} className="config-row measure-row">
+          <div key={i} className="measure-row">
             <CommitInput
               key={m.name}
               value={m.name}
               label={`Output name ${i + 1}`}
+              placeholder="Output name"
               check={nameCheck([...names.filter((_, k) => k !== i), ...groups])}
               onCommit={(name) =>
                 setMeasures(measures.map((x, k) => (k === i ? { ...x, name } : x)))
@@ -682,11 +706,12 @@ function SummarizeForm({ config, issues, columns, onChange }: FormProps) {
             <span className="equals">=</span>
             <select
               aria-label={`Function for ${m.name}`}
+              title="Function"
               value={m.function}
               onChange={(e) => editMeasure(i, { function: e.target.value })}
             >
               {!FUNCTIONS.includes(m.function as (typeof FUNCTIONS)[number]) && (
-                <option value={m.function}>{m.function || 'Choose…'}</option>
+                <option value={m.function}>{m.function || 'Function…'}</option>
               )}
               {FUNCTIONS.map((fn) => (
                 <option key={fn} value={fn}>
@@ -694,6 +719,7 @@ function SummarizeForm({ config, issues, columns, onChange }: FormProps) {
                 </option>
               ))}
             </select>
+            <span className="equals">of</span>
             <ColumnPicker
               value={m.column}
               columns={cols}

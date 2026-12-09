@@ -45,6 +45,10 @@ This starts both parts in one terminal; press Ctrl+C to stop them.
 - Frontend: <http://localhost:5173>
 - Backend API: <http://localhost:8000/api/health>, interactive docs at <http://localhost:8000/docs>
 
+The ports are fixed. If 5173 or 8000 is already taken, `npm run dev` stops with a message
+instead of picking another port. `npm run stop` stops leftover Flowbench servers (see
+[Troubleshooting](#troubleshooting)).
+
 ## Using the canvas
 
 - **Add a step:** drag a tool from the left onto the canvas (or click it).
@@ -89,12 +93,32 @@ screenshots in `frontend/e2e-results/screenshots/`, the full report with
 `npx playwright show-report e2e-results/report` (from `frontend/`).
 
 Each part can also be run on its own, e.g. `npm run test:api`, `npm run lint:web`,
-`npm run dev:api`.
+`npm run dev:api`. `npm run stop` stops leftover dev servers.
 
 ## Troubleshooting
 
 - **No data showing?** Stop all running `npm run dev` terminals, restart, and reload the page.
   (An old server still running in the background can answer instead of the new one.)
+- **"Port 5173 is in use, probably an old `npm run dev`"** (or 8000)? Run `npm run stop`. It
+  finds Flowbench servers on ports 5173, 5174 and 8000, plus leftover backend worker processes,
+  and stops them. Other programs on those ports are listed but left alone. Then start
+  `npm run dev` again.
+- **Still stuck?** Check by hand in PowerShell:
+
+  ```powershell
+  # Which process listens on the Flowbench ports?
+  Get-NetTCPConnection -LocalPort 5173,5174,8000 -State Listen |
+    Select-Object LocalPort, OwningProcess
+  # What is that process? (replace 1234 with the OwningProcess number)
+  Get-CimInstance Win32_Process -Filter "ProcessId = 1234" |
+    Select-Object ProcessId, ParentProcessId, CommandLine
+  # Leftover backend workers (python ... spawn_main(parent_pid=...))
+  Get-CimInstance Win32_Process |
+    Where-Object CommandLine -like '*spawn_main*' |
+    Select-Object ProcessId, ParentProcessId, CommandLine
+  # Stop one, after checking it's a Flowbench process
+  Stop-Process -Id 1234 -Force
+  ```
 
 ## Project layout
 

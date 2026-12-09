@@ -39,6 +39,7 @@ test('starts empty, explains what to do, and Run says why it is unavailable', as
   expect(
     screen.getByText(/Drag a tool from the left onto the canvas, or open a workflow/),
   ).toBeTruthy()
+  expect(screen.getByText('Select a step to see its settings.')).toBeTruthy()
   expect(await screen.findByRole('option', { name: 'revenue-by-region' })).toBeTruthy()
   const run = screen.getByRole('button', { name: 'Run' })
   expect(run.getAttribute('aria-disabled')).toBe('true')

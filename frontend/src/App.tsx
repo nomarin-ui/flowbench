@@ -292,7 +292,8 @@ function App() {
           onSelect={select}
         />
       </main>
-      {selected && selected in workflow.steps && (
+      {/* Always there, at a fixed width, so the canvas never changes size. */}
+      {selected && selected in workflow.steps ? (
         <ConfigPanel
           key={selected}
           workflow={workflow}
@@ -304,6 +305,10 @@ function App() {
           onDelete={removeStep}
           onUploaded={addTable}
         />
+      ) : (
+        <aside className="config config-empty" aria-label="Step settings">
+          <p className="hint">Select a step to see its settings.</p>
+        </aside>
       )}
     </div>
   )
