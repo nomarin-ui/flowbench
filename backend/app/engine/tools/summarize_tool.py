@@ -1,7 +1,8 @@
 """Summarize: group rows and calculate measures per group (one row without ``group_by``).
 
 ``count`` counts non-empty values; ``count_distinct`` counts different non-empty values.
-Rows with an empty (NULL) group value form their own group.
+Rows with an empty (NULL) group value form their own group. The output is sorted by the
+group columns (empty last), so previews are stable.
 """
 
 from __future__ import annotations
@@ -51,9 +52,12 @@ def compile(step: SummarizeStep, planned: Planned, sources: list) -> dict[str, C
         for out, function, name in planned.state["measures"]
     ]
     query = exp.select(*groups, *aggregates).from_(sources[0].copy())
-    if groups:
-        query = query.group_by(*(g.copy() for g in groups))
-    return {"out": CompiledPort(query)}
+    if not groups:
+        return {"out": CompiledPort(query)}
+    query = query.group_by(*(g.copy() for g in groups))
+    # Sorted by the group columns, so the preview shows the same rows on every run.
+    order = [exp.Ordered(this=g.copy(), desc=False, nulls_first=False) for g in groups]
+    return {"out": CompiledPort(query, order=order)}
 
 
 def _aggregate(function: str, column: exp.Column) -> exp.Expression:

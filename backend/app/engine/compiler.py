@@ -14,9 +14,39 @@ class CompileError(ValueError):
     """The requested step can't be compiled (unknown, or not ``ok``)."""
 
 
-def compile_query(plan: Plan, ref: str, dialect: str, *, pretty: bool = True) -> str:
-    """SQL that returns the rows of ``ref`` (``step`` or ``step.port``)."""
-    return build_query(plan, ref).sql(dialect=dialect, pretty=pretty)
+def compile_query(
+    plan: Plan, ref: str, dialect: str, *, pretty: bool = True, limit: int | None = None
+) -> str:
+    """SQL that returns the rows of ``ref`` (``step`` or ``step.port``), optionally only the
+    first ``limit`` rows (in the step's sort order, if it has one)."""
+    query = build_query(plan, ref)
+    if limit is not None:
+        query = query.limit(limit)
+    return query.sql(dialect=dialect, pretty=pretty)
+
+
+def compile_profile_query(plan: Plan, ref: str, dialect: str, *, pretty: bool = True) -> str:
+    """SQL that returns one row: the total row count, then per output column (in order) the
+    count of non-empty values, of distinct values, and the min and max (NULL for columns of
+    unknown type)."""
+    base = build_query(plan, ref)
+    ctes = base.args.get("with")
+    base.set("with", None)
+    base.set("order", None)
+    step, port = resolve_ref(ref, {n: s.tool for n, s in plan.steps.items() if s.tool})
+    projections: list[exp.Expression] = [exp.alias_(exp.Count(this=exp.Star()), "_rows")]
+    for i, column in enumerate(plan.steps[step].outputs[port]):
+        col = exp.column(column.name, quoted=True)
+        has_range = column.type != "unknown"
+        projections += [
+            exp.alias_(exp.Count(this=col.copy()), f"_n{i}"),
+            exp.alias_(exp.Count(this=exp.Distinct(expressions=[col.copy()])), f"_d{i}"),
+            exp.alias_(exp.Min(this=col.copy()) if has_range else exp.Null(), f"_min{i}"),
+            exp.alias_(exp.Max(this=col.copy()) if has_range else exp.Null(), f"_max{i}"),
+        ]
+    query = exp.select(*projections).from_(base.subquery("_p"))
+    query.set("with", ctes)
+    return query.sql(dialect=dialect, pretty=pretty)
 
 
 def build_query(plan: Plan, ref: str) -> exp.Select:

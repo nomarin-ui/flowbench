@@ -45,6 +45,20 @@ This starts both parts in one terminal; press Ctrl+C to stop them.
 - Frontend: <http://localhost:5173> (shows "Backend is up" when everything works)
 - Backend API: <http://localhost:8000/api/health>, interactive docs at <http://localhost:8000/docs>
 
+## API
+
+With `npm run dev` running, the interactive API docs are at <http://localhost:8000/docs>.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/tables` | Tables Input steps can read (demo data and uploaded CSVs), with columns |
+| `POST /api/uploads?filename=x.csv` | Upload a CSV (raw body, max 100 MB) as `uploads.main.<name>` |
+| `POST /api/validate` | Check a workflow: per step status, issues and output columns |
+| `POST /api/run` | Run a workflow (or only `steps`): first 1,000 rows, row count and profile per output |
+| `GET /api/workflows`, `GET`/`PUT /api/workflows/{name}` | List, load and save files in `workflows/` |
+
+The workflow format is described in [docs/workflow-format.md](docs/workflow-format.md).
+
 ## Test, lint and format
 
 ```sh
@@ -62,5 +76,7 @@ Each part can also be run on its own, e.g. `npm run test:api`, `npm run lint:web
 backend/    FastAPI app (app/) and tests (tests/), managed by uv
 frontend/   React + TypeScript app built with Vite
 docs/       Architecture and design documents
-scripts/    Helper scripts (e.g. the demo data generator, from Phase 1)
+scripts/    Helper scripts
+workflows/  Saved workflow files (YAML)
+data/       Generated local data (demo.duckdb, uploads.duckdb); not in Git
 ```

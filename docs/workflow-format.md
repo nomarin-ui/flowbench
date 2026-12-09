@@ -81,6 +81,7 @@ step's default port (listed first below).
 - **summarize**: functions are `sum`, `avg`, `min`, `max`, `count`, `count_distinct`. `sum`
   and `avg` need a number column. `count` and `count_distinct` count non-empty values. Rows with
   an empty (NULL) group value form their own group; without `group_by` the result is one row.
+  The output is sorted by the group columns (empty values last).
 - **sort**: NULLs sort last. The order applies to this step's output; later steps do not
   guarantee they keep it.
 

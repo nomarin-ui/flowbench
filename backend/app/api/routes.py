@@ -1,0 +1,221 @@
+"""API routes: tables, uploads, validate, run and workflow files."""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Body, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+
+from app.api.schemas import PlanOut, SavedOut, TableOut, WorkflowSummary, plan_out, table_out
+from app.engine.compiler import CompileError
+from app.engine.planner import Plan, plan_workflow
+from app.engine.runner import all_outputs, parse_refs, run_outputs
+from app.engine.tools.base import PlanContext
+from app.engine.workflow import (
+    Issue,
+    Workflow,
+    WorkflowFormatError,
+    load_workflow_file,
+    save_workflow_file,
+    workflow_from_data,
+    workflow_path,
+)
+from app.settings import Settings
+from app.targets.base import ExecutionTarget, TableInfo, TableNotFoundError
+from app.targets.duckdb_target import DuckDBTarget
+from app.uploads import UploadError, exists_error, import_csv, table_exists, table_name_for
+
+EXAMPLE_WORKFLOW: dict[str, Any] = {
+    "name": "revenue-by-region",
+    "version": 1,
+    "connection": "local",
+    "steps": {
+        "lines": {"tool": "input", "table": "demo.sales.order_lines"},
+        "orders": {"tool": "input", "table": "demo.sales.orders"},
+        "customers": {"tool": "input", "table": "demo.sales.customers"},
+        "with_order": {"tool": "join", "left": "lines", "right": "orders", "keys": ["order_id"]},
+        "with_cust": {"tool": "join", "left": "with_order", "right": "customers",
+                      "keys": ["customer_id"]},
+        "revenue": {"tool": "formula", "input": "with_cust",
+                    "set": {"revenue": "quantity * unit_price * (1 - discount)"}},
+        "this_year": {"tool": "filter", "input": "revenue",
+                      "where": "order_date >= DATE '2026-01-01'"},
+        "by_region": {"tool": "summarize", "input": "this_year", "group_by": ["region"],
+                      "measures": {"revenue": {"sum": "revenue"},
+                                   "orders": {"count_distinct": "order_id"}}},
+        "ranked": {"tool": "sort", "input": "by_region", "by": {"revenue": "desc"}},
+    },
+}  # fmt: skip
+
+WorkflowBody = Annotated[
+    dict[str, Any],
+    Body(description="A workflow, same structure as the YAML file", examples=[EXAMPLE_WORKFLOW]),
+]
+
+
+class RunRequest(BaseModel):
+    workflow: dict[str, Any] = Field(examples=[EXAMPLE_WORKFLOW])
+    steps: list[str] | None = Field(
+        None,
+        description="Outputs to run, as `step` or `step.port`. Leave out to run everything.",
+        examples=[["by_region", "this_year.false"]],
+    )
+
+
+def create_router(settings: Settings) -> APIRouter:
+    router = APIRouter(prefix="/api")
+    targets: dict[str, ExecutionTarget] = {
+        "local": DuckDBTarget({"demo": settings.demo_db, "uploads": settings.uploads_db}),
+    }
+
+    def plan_for(workflow: Workflow) -> tuple[Plan, list[Issue], ExecutionTarget | None]:
+        target = targets.get(workflow.connection)
+        if target is None:
+            known = ", ".join(targets)
+            issue = Issue(None, f"unknown connection {workflow.connection!r} (available: {known})")
+
+            def no_tables(name: str) -> TableInfo:
+                raise TableNotFoundError(f"connection {workflow.connection!r} is unknown")
+
+            return plan_workflow(workflow, PlanContext(no_tables)), [issue], None
+        return plan_workflow(workflow, PlanContext(target.describe_table)), [], target
+
+    @router.get("/health")
+    def health() -> dict[str, str]:
+        """Liveness check."""
+        return {"status": "ok"}
+
+    @router.get("/tables")
+    def tables() -> list[TableOut]:
+        """Tables that Input steps can read (demo data and uploaded CSVs)."""
+        return [table_out(t) for t in targets["local"].list_tables()]
+
+    @router.post("/uploads", status_code=201)
+    async def upload(
+        request: Request,
+        filename: Annotated[str, Query(description="Original file name, e.g. sales.csv")],
+    ) -> TableOut:
+        """Upload a CSV as the raw request body. It becomes the table
+        `uploads.main.<name>`, with the name made from the file name. Max 100 MB; an existing
+        table is never replaced."""
+        try:
+            table = table_name_for(filename)
+            if table_exists(settings.uploads_db, table):
+                raise exists_error(table)
+            declared = request.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > settings.max_upload_bytes:
+                raise _too_large(settings)
+            settings.data_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=settings.data_dir) as tmp:
+                csv_path = Path(tmp) / "upload.csv"
+                size = 0
+                with csv_path.open("wb") as f:
+                    async for chunk in request.stream():
+                        size += len(chunk)
+                        if size > settings.max_upload_bytes:
+                            raise _too_large(settings)
+                        f.write(chunk)
+                if size == 0:
+                    raise UploadError(400, "the file is empty")
+                info = await run_in_threadpool(import_csv, settings.uploads_db, csv_path, table)
+        except UploadError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+        return table_out(info)
+
+    @router.post("/validate")
+    def validate(workflow: WorkflowBody) -> PlanOut:
+        """Check a workflow without running it: every step's status, issues and output
+        columns."""
+        parsed = _parse(workflow)
+        plan, extra, _ = plan_for(parsed)
+        return plan_out(plan, extra_issues=extra)
+
+    @router.post("/run")
+    def run(request: RunRequest) -> PlanOut:
+        """Run a workflow (or only the outputs in `steps`) and return, per output, the first
+        rows, the total row count and a column profile. Same shape as /api/validate, with
+        `result` filled in for the outputs that ran. A workflow with problems is not run."""
+        parsed = _parse(request.workflow)
+        plan, extra, target = plan_for(parsed)
+        if not plan.ok or extra or target is None:
+            issue = Issue(None, "fix the problems in the workflow before running it")
+            return plan_out(plan, extra_issues=[*extra, issue])
+        try:
+            outputs = (
+                all_outputs(plan) if request.steps is None else parse_refs(plan, request.steps)
+            )
+        except CompileError as exc:
+            raise HTTPException(422, {"issues": [{"step": None, "message": str(exc)}]}) from exc
+        results = run_outputs(
+            plan, target, outputs,
+            max_rows=settings.preview_rows, timeout_s=settings.query_timeout_s,
+        )  # fmt: skip
+        return plan_out(plan, results)
+
+    @router.get("/workflows")
+    def list_workflows() -> list[WorkflowSummary]:
+        """Workflow files in the workflows folder."""
+        if not settings.workflows_dir.exists():
+            return []
+        summaries = []
+        for path in sorted(settings.workflows_dir.glob("*.yaml")):
+            try:
+                workflow = load_workflow_file(settings.workflows_dir, path.stem)
+                summaries.append(
+                    WorkflowSummary(name=workflow.name, description=workflow.description)
+                )
+            except (WorkflowFormatError, OSError) as exc:
+                summaries.append(WorkflowSummary(name=path.stem, error=str(exc)))
+        return summaries
+
+    @router.get("/workflows/{name}")
+    def get_workflow(name: str) -> dict[str, Any]:
+        """Load a workflow file, as JSON in the same structure as the YAML."""
+        try:
+            path = workflow_path(settings.workflows_dir, name)
+            if not path.exists():
+                raise HTTPException(404, f"no workflow named {name!r}")
+            workflow = load_workflow_file(settings.workflows_dir, name)
+        except WorkflowFormatError as exc:
+            raise _format_error(exc) from exc
+        return workflow.model_dump(exclude_none=True)
+
+    @router.put("/workflows/{name}")
+    def save_workflow(name: str, workflow: WorkflowBody) -> SavedOut:
+        """Save a workflow file (replacing the previous version). Workflows with broken
+        steps can be saved; they just can't run."""
+        parsed = _parse(workflow)
+        if parsed.name != name:
+            raise HTTPException(
+                422,
+                {"issues": [{"step": None,
+                             "message": f"the workflow is named {parsed.name!r}, not {name!r}"}]},
+            )  # fmt: skip
+        try:
+            path = save_workflow_file(settings.workflows_dir, parsed)
+        except WorkflowFormatError as exc:
+            raise _format_error(exc) from exc
+        return SavedOut(name=name, file=path.name)
+
+    return router
+
+
+def _parse(data: dict[str, Any]) -> Workflow:
+    try:
+        return workflow_from_data(data)
+    except WorkflowFormatError as exc:
+        raise _format_error(exc) from exc
+
+
+def _format_error(exc: WorkflowFormatError) -> HTTPException:
+    issues = [{"step": i.step, "message": i.message, "field": i.field} for i in exc.issues]
+    return HTTPException(422, {"issues": issues})
+
+
+def _too_large(settings: Settings) -> UploadError:
+    mb = settings.max_upload_bytes / (1024 * 1024)
+    return UploadError(413, f"the file is larger than {mb:g} MB")

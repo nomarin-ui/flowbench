@@ -110,6 +110,7 @@ Agreed with the project owner; change only after asking.
 | D28 | 2026-12-09 | Workflows with **broken steps can be loaded and saved, but not run**. Steps downstream of a broken step are "blocked", not errors. |
 | D29 | 2026-12-09 | **Expressions are always DuckDB-flavoured SQL**, whatever the target; the compiler writes them out in the target's dialect, so workflows stay portable. Column names match case-insensitively and are rewritten to exact, quoted names. The function allowlist is a set of SQLGlot node types in `backend/app/engine/expressions.py`; every allowed function has a test that it parses and runs in DuckDB. |
 | D30 | 2026-12-09 | **Select casts use TRY_CAST** (values that can't be converted become NULL, the run doesn't fail); `decimal` = DECIMAL(38, 9). Column names are matched case-insensitively everywhere and must be unique ignoring case within a step's output. *(Implementation choice in step 5; owner may revisit.)* |
+| D31 | 2026-12-09 | **Summarize output is sorted** by its group columns (empty last) so previews are stable. **API:** request bodies use the workflow JSON shape; request-shape errors are HTTP 422 with `{detail: {issues: [...]}}`; `/api/validate` and `/api/run` return the same `PlanOut` shape (`result` only filled by run). Decimals are sent as JSON numbers, dates as ISO text. Paths come from `FLOWBENCH_DATA_DIR` / `FLOWBENCH_WORKFLOWS_DIR` (defaults `data/`, `workflows/`). |
 
 ## Phase 1 plan (approved 2026-12-09)
 
@@ -153,11 +154,13 @@ flowbench/
 │   ├── pyproject.toml    # deps + ruff + pytest config (uv)
 │   ├── uv.lock
 │   ├── app/
-│   │   ├── main.py       # FastAPI app; GET /api/health
+│   │   ├── main.py       # create_app(settings); routes in api/routes.py, shapes in api/schemas.py
+│   │   ├── settings.py   # paths and limits (env overrides)
+│   │   ├── uploads.py    # CSV → uploads.main.<table>
 │   │   ├── demo_data.py  # seeded demo data generator (npm run demo-data)
 │   │   ├── engine/       # workflow.py (format, YAML), graph.py (checks, order),
 │   │   │                 # expressions.py, columns.py, planner.py, compiler.py,
-│   │   │                 # tools/ (one module per tool: plan() + compile())
+│   │   │                 # runner.py (preview + profile), tools/ (one module per tool)
 │   │   └── targets/      # execution targets: base.py (interface), duckdb_target.py
 │   └── tests/
 ├── frontend/             # Vite React-TS app

@@ -2,10 +2,14 @@
 
 from fastapi import FastAPI
 
-app = FastAPI(title="Flowbench API", version="0.1.0")
+from app.api.routes import create_router
+from app.settings import Settings
 
 
-@app.get("/api/health")
-def health() -> dict[str, str]:
-    """Liveness check used by the frontend and by tests."""
-    return {"status": "ok"}
+def create_app(settings: Settings | None = None) -> FastAPI:
+    app = FastAPI(title="Flowbench API", version="0.1.0")
+    app.include_router(create_router(settings or Settings.from_env()))
+    return app
+
+
+app = create_app()
