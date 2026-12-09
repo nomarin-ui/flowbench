@@ -185,7 +185,8 @@ flowbench/
 │   ├── package.json, vite.config.ts (dev proxy + Vitest config), tsconfig*.json
 │   ├── .oxlintrc.json, .prettierrc.json
 │   └── src/              # App.tsx (top bar, state), Canvas.tsx, StepNode.tsx, Palette.tsx,
-│                         # ResultPanel.tsx; api.ts (typed client), workflow.ts (edits),
+│                         # ResultPanel.tsx, ConfigPanel.tsx + ToolForms.tsx (settings);
+│                         # api.ts (typed client), workflow.ts (edits), config.ts (form helpers),
 │                         # canvasGraph.ts, usePreviews.ts (D33 cache); tests as *.test.ts(x)
 ├── docs/architecture.md
 ├── scripts/              # helper scripts (demo data generator in Phase 1)

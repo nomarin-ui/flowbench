@@ -3,14 +3,17 @@ import './App.css'
 import { ReactFlowProvider } from '@xyflow/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { api, ApiError, type PlanOut, type WorkflowSummary } from './api.ts'
+import { api, ApiError, type PlanOut, type TableOut, type WorkflowSummary } from './api.ts'
 import { Canvas } from './Canvas.tsx'
+import { ConfigPanel } from './ConfigPanel.tsx'
 import { Palette } from './Palette.tsx'
 import { ResultPanel } from './ResultPanel.tsx'
 import { usePreviews } from './usePreviews.ts'
 import {
   addStep,
+  deleteStep,
   emptyWorkflow,
+  renameStep,
   toolInfo,
   WORKFLOW_NAME,
   type ToolName,
@@ -28,6 +31,7 @@ function App() {
   const [port, setPort] = useState<string | null>(null)
   const [saved, setSaved] = useState<WorkflowSummary[]>([])
   const [notice, setNotice] = useState<string | null>(null)
+  const [tables, setTables] = useState<TableOut[] | null>(null)
   const previews = usePreviews()
 
   const change = useCallback((next: Workflow) => {
@@ -59,6 +63,20 @@ function App() {
     api.listWorkflows().then(setSaved, () => setSaved([]))
   }, [])
   useEffect(refreshList, [refreshList])
+
+  useEffect(() => {
+    api.tables().then(
+      (list) => setTables(Array.isArray(list) ? list : []),
+      () => setTables([]),
+    )
+  }, [])
+
+  const addTable = (table: TableOut) =>
+    setTables((list) =>
+      [...(list ?? []).filter((t) => t.name !== table.name), table].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      ),
+    )
 
   const selectedTool = selected ? workflow.steps[selected]?.tool : undefined
   const ports = toolInfo(selectedTool ?? '')?.ports ?? []
@@ -102,6 +120,18 @@ function App() {
     ])
     change(added.workflow)
     select(added.name)
+  }
+
+  const rename = (from: string, to: string) => {
+    const next = renameStep(workflow, from, to)
+    if (next === workflow) return
+    change(next)
+    setSelected(to)
+  }
+
+  const removeStep = (step: string) => {
+    change(deleteStep(workflow, step))
+    select(null)
   }
 
   const confirmDiscard = () => !dirty || window.confirm('Discard unsaved changes?')
@@ -204,6 +234,19 @@ function App() {
           onPort={setPort}
         />
       </main>
+      {selected && selected in workflow.steps && (
+        <ConfigPanel
+          key={selected}
+          workflow={workflow}
+          plan={plan}
+          step={selected}
+          tables={tables}
+          onChange={change}
+          onRename={rename}
+          onDelete={removeStep}
+          onUploaded={addTable}
+        />
+      )}
     </div>
   )
 }
