@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime as dt
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +12,13 @@ import pytest
 import yaml
 
 from app.engine.compiler import CompileError
+from app.engine.dashboard import (
+    DashboardData,
+    DashboardError,
+    Filters,
+    complete_period,
+    dashboard_data,
+)
 from app.engine.graph import check_workflow
 from app.engine.planner import Plan, plan_workflow
 from app.engine.runner import parse_refs
@@ -244,3 +253,162 @@ def test_example_in_format_doc_is_valid() -> None:
     steps = yaml.safe_load("steps:\n" + example.split("```", 1)[0])["steps"]
     step, issues = parse_step("board", steps["board"])
     assert step is not None, issues
+
+
+# ---------------------------------------------------------------- dashboard data
+
+SALES = [
+    {
+        "sale_id": i,
+        "day": dt.date(2025, 10, 1) + dt.timedelta(days=i % 182),
+        "region": None if i % 10 == 0 else ["North", "South", "East", "West"][i % 4],
+        "amount": Decimal(10 + i % 7),
+    }
+    for i in range(1, 1821)
+]
+
+
+def total(rows: list[dict]) -> Decimal:
+    return sum((r["amount"] for r in rows), Decimal(0))
+
+
+def in_month(rows: list[dict], year: int, month: int) -> list[dict]:
+    return [r for r in rows if (r["day"].year, r["day"].month) == (year, month)]
+
+
+def data_for(
+    target: DuckDBTarget, config: dict, filters: Filters | None = None, **kw: Any
+) -> DashboardData:
+    plan = make_plan(target, board(**config))
+    assert plan.ok, plan.issues
+    return dashboard_data(
+        plan, "board", target, filters or Filters(),
+        overview=kw.pop("overview", True), max_rows=kw.pop("max_rows", 100), timeout_s=10,
+    )  # fmt: skip
+
+
+REVENUE = {"label": "Revenue", "measure": {"sum": "amount"}}
+
+
+@pytest.mark.parametrize(
+    ("as_of", "period", "start"),
+    [
+        (dt.date(2026, 3, 31), "month", dt.date(2026, 3, 1)),  # last day: March is complete
+        (dt.date(2026, 3, 30), "month", dt.date(2026, 2, 1)),
+        (dt.date(2026, 1, 1), "month", dt.date(2025, 12, 1)),
+        (dt.date(2026, 3, 31), "quarter", dt.date(2026, 1, 1)),
+        (dt.date(2026, 5, 2), "quarter", dt.date(2026, 1, 1)),
+        (dt.date(2026, 12, 31), "year", dt.date(2026, 1, 1)),
+        (dt.date(2026, 12, 30), "year", dt.date(2025, 1, 1)),
+    ],
+)
+def test_latest_complete_period(as_of: dt.date, period: str, start: dt.date) -> None:
+    assert complete_period(as_of, period) == start
+
+
+def test_kpis_without_a_date_show_only_the_total(target: DuckDBTarget) -> None:
+    data = data_for(target, {"kpis": [REVENUE, {"measure": {"count": "region"}}]})
+    assert data.period is None
+    revenue, regions = data.kpis
+    assert (revenue.label, revenue.value, revenue.current, revenue.change) == (
+        "Revenue",
+        total(SALES),
+        None,
+        None,
+    )
+    assert (regions.label, regions.value) == ("count of region", 1638)  # empty not counted
+
+
+def test_kpis_compare_the_latest_complete_period_with_the_one_before(
+    target: DuckDBTarget,
+) -> None:
+    data = data_for(target, {"date": {"column": "day"}, "kpis": [REVENUE]})
+    assert data.period is not None
+    assert (data.period.label, data.period.previous_label) == ("Mar 2026", "Feb 2026")
+    (kpi,) = data.kpis
+    march, february = total(in_month(SALES, 2026, 3)), total(in_month(SALES, 2026, 2))
+    assert (kpi.value, kpi.current, kpi.previous) == (total(SALES), march, february)
+    assert kpi.change == pytest.approx(float((march - february) / february))
+
+
+def test_date_range_filter_moves_the_period_and_limits_the_rows(target: DuckDBTarget) -> None:
+    filters = Filters(date_from=dt.date(2025, 12, 1), date_to=dt.date(2026, 3, 15))
+    data = data_for(target, {"date": {"column": "day", "period": "month"}, "kpis": [REVENUE]},
+                    filters)  # fmt: skip
+    assert data.period is not None and data.period.label == "Feb 2026"  # March isn't complete
+    kept = [r for r in SALES if filters.date_from <= r["day"] <= filters.date_to]
+    assert data.kpis[0].value == total(kept)
+    assert data.kpis[0].previous == total(in_month(SALES, 2026, 1))
+
+
+def test_quarters(target: DuckDBTarget) -> None:
+    data = data_for(target, {"date": {"column": "day", "period": "quarter"}, "kpis": [REVENUE]})
+    assert data.period is not None
+    assert (data.period.label, data.period.previous_label) == ("Q1 2026", "Q4 2025")
+
+
+def test_value_filters_with_empty_values(target: DuckDBTarget) -> None:
+    north = data_for(target, {"kpis": [REVENUE]}, Filters({"REGION": ["North"]}))
+    assert north.kpis[0].value == total([r for r in SALES if r["region"] == "North"])
+    empty = data_for(target, {"kpis": [REVENUE]}, Filters({"region": [None, "East"]}))
+    assert empty.kpis[0].value == total([r for r in SALES if r["region"] in (None, "East")])
+    nothing = data_for(target, {"kpis": [REVENUE]}, Filters({"region": []}))
+    assert nothing.kpis[0].value is None
+
+
+def test_filter_on_an_unknown_column_is_refused(target: DuckDBTarget) -> None:
+    with pytest.raises(DashboardError, match="no input has that column"):
+        data_for(target, {"kpis": [REVENUE]}, Filters({"colour": ["red"]}))
+
+
+def test_bar_chart_shows_the_largest_values_first(target: DuckDBTarget) -> None:
+    data = data_for(target, {"charts": [{"x": "region", "measure": {"sum": "amount"}}]})
+    (chart,) = data.charts
+    expected = {}
+    for r in SALES:
+        expected[r["region"]] = expected.get(r["region"], 0) + r["amount"]
+    assert chart.type == "bar" and chart.total_categories == 5
+    assert chart.points == sorted(expected.items(), key=lambda p: -p[1])
+
+
+def test_bars_are_limited_to_the_top_20(target: DuckDBTarget) -> None:
+    data = data_for(target, {"charts": [{"x": "sale_id", "measure": {"sum": "amount"}}]})
+    assert len(data.charts[0].points) == 20 and data.charts[0].total_categories == 1820
+
+
+def test_line_over_a_date_is_grouped_per_period(target: DuckDBTarget) -> None:
+    data = data_for(target, {"date": {"column": "day"},
+                             "charts": [{"x": "day", "measure": {"sum": "amount"}}]})  # fmt: skip
+    (chart,) = data.charts
+    assert chart.type == "line"
+    assert [p[0] for p in chart.points] == [
+        dt.date(2025, 10, 1), dt.date(2025, 11, 1), dt.date(2025, 12, 1),
+        dt.date(2026, 1, 1), dt.date(2026, 2, 1), dt.date(2026, 3, 1),
+    ]  # fmt: skip
+    assert chart.points[-1][1] == total(in_month(SALES, 2026, 3))
+
+
+def test_table_and_overview(target: DuckDBTarget) -> None:
+    data = data_for(
+        target,
+        {"date": {"column": "day"}, "filters": ["region"],
+         "table": {"columns": ["sale_id", "region"]}},
+        Filters({"region": ["North"]}),
+        max_rows=10,
+    )  # fmt: skip
+    assert data.table is not None
+    assert [c.name for c in data.table.columns] == ["sale_id", "region"]
+    assert len(data.table.rows) == 10 and data.table.truncated
+    assert data.table.row_count == len([r for r in SALES if r["region"] == "North"])
+    (options,) = data.filter_options  # not filtered: every value, empty last
+    assert options.values == ["East", "North", "South", "West", None] and not options.more
+    assert data.date_range == (dt.date(2025, 10, 1), dt.date(2026, 3, 31))
+    assert data_for(target, {"filters": ["region"]}, overview=False).filter_options == []
+
+
+def test_a_dashboard_with_problems_is_refused(target: DuckDBTarget) -> None:
+    plan = make_plan(target, board(kpis=[{"measure": {"sum": "nope"}}]))
+    with pytest.raises(DashboardError, match="fix the problems in 'board' first"):
+        dashboard_data(plan, "board", target, Filters(), overview=True, max_rows=1, timeout_s=1)
+    with pytest.raises(DashboardError, match="not a dashboard"):
+        dashboard_data(plan, "sales", target, Filters(), overview=True, max_rows=1, timeout_s=1)

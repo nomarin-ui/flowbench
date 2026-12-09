@@ -1,7 +1,8 @@
-"""API routes: tables, uploads, validate, run and workflow files."""
+"""API routes: tables, uploads, validate, run, dashboard and workflow files."""
 
 from __future__ import annotations
 
+import datetime as dt
 import tempfile
 from pathlib import Path
 from typing import Annotated, Any
@@ -10,8 +11,18 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app.api.schemas import PlanOut, SavedOut, TableOut, WorkflowSummary, plan_out, table_out
+from app.api.schemas import (
+    DashboardOut,
+    PlanOut,
+    SavedOut,
+    TableOut,
+    WorkflowSummary,
+    dashboard_out,
+    plan_out,
+    table_out,
+)
 from app.engine.compiler import CompileError
+from app.engine.dashboard import DashboardError, Filters, dashboard_data
 from app.engine.planner import Plan, plan_workflow
 from app.engine.runner import all_outputs, parse_refs, run_outputs
 from app.engine.tools.base import PlanContext
@@ -25,7 +36,7 @@ from app.engine.workflow import (
     workflow_path,
 )
 from app.settings import Settings
-from app.targets.base import ExecutionTarget, TableInfo, TableNotFoundError
+from app.targets.base import ExecutionTarget, QueryError, TableInfo, TableNotFoundError
 from app.targets.duckdb_target import DuckDBTarget
 from app.uploads import UploadError, exists_error, import_csv, table_exists, table_name_for
 
@@ -63,6 +74,24 @@ class RunRequest(BaseModel):
         None,
         description="Outputs to run, as `step` or `step.port`. Leave out to run everything.",
         examples=[["by_region", "this_year.false"]],
+    )
+
+
+class DashboardRequest(BaseModel):
+    workflow: dict[str, Any] = Field(examples=[EXAMPLE_WORKFLOW])
+    step: str = Field(description="The dashboard step", examples=["board"])
+    filters: dict[str, list[Any]] = Field(
+        default_factory=dict,
+        description="Column → values to keep (null = empty). Applies to every input that "
+        "has the column.",
+        examples=[{"region": ["North", "South"]}],
+    )
+    date_from: dt.date | None = Field(None, description="Keep rows on or after this day")
+    date_to: dt.date | None = Field(None, description="Keep rows on or before this day")
+    overview: bool = Field(
+        True,
+        description="Also return what doesn't depend on the filters (filter lists, date "
+        "range). Leave it off when only the filters changed.",
     )
 
 
@@ -159,6 +188,29 @@ def create_router(settings: Settings) -> APIRouter:
         )  # fmt: skip
         return plan_out(plan, results)
 
+    @router.post("/dashboard")
+    def dashboard(request: DashboardRequest) -> DashboardOut:
+        """The numbers of a dashboard step for the given filters: KPI tiles (with the change
+        against the previous period when the dashboard has a date column), chart points and
+        the detail table. Calculated where the data lives; only aggregates come back."""
+        parsed = _parse(request.workflow)
+        plan, extra, target = plan_for(parsed)
+        if extra or target is None:
+            raise HTTPException(422, {"issues": [issue_out_dict(i) for i in extra]})
+        filters = Filters(request.filters, request.date_from, request.date_to)
+        try:
+            data = dashboard_data(
+                plan, request.step, target, filters, overview=request.overview,
+                max_rows=settings.preview_rows, timeout_s=settings.query_timeout_s,
+            )  # fmt: skip
+        except DashboardError as exc:
+            raise HTTPException(
+                422, {"issues": [{"step": request.step, "message": str(exc)}]}
+            ) from exc
+        except QueryError as exc:
+            raise HTTPException(500, f"the dashboard query failed: {exc}") from exc
+        return dashboard_out(data)
+
     @router.get("/workflows")
     def list_workflows() -> list[WorkflowSummary]:
         """Workflow files in the workflows folder."""
@@ -212,6 +264,10 @@ def _parse(data: dict[str, Any]) -> Workflow:
         return workflow_from_data(data)
     except WorkflowFormatError as exc:
         raise _format_error(exc) from exc
+
+
+def issue_out_dict(issue: Issue) -> dict[str, Any]:
+    return {"step": issue.step, "message": issue.message, "field": issue.field}
 
 
 def _format_error(exc: WorkflowFormatError) -> HTTPException:

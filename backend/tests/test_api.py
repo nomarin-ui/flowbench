@@ -357,3 +357,77 @@ def test_demo_workflow_in_repo_runs(client: TestClient) -> None:
     assert [c["name"] for c in ranked["columns"]] == ["region", "revenue", "orders"]
     revenue = [row[1] for row in ranked["rows"]]
     assert revenue == sorted(revenue, reverse=True)
+
+
+# ---------------------------------------------------------------- dashboard
+
+
+def with_board(**config: Any) -> dict[str, Any]:
+    workflow = example()
+    workflow["steps"]["board"] = {"tool": "dashboard", "inputs": ["this_year"], **config}
+    return workflow
+
+
+def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) -> None:
+    workflow = with_board(
+        date={"column": "order_date", "period": "month"},
+        filters=["region"],
+        kpis=[{"label": "Revenue", "measure": {"sum": "revenue"}}],
+        charts=[{"x": "region", "measure": {"sum": "revenue"}},
+                {"x": "order_date", "measure": {"sum": "revenue"}}],
+        table={"columns": ["order_id", "region", "revenue"]},
+    )  # fmt: skip
+    response = client.post("/api/dashboard", json={"workflow": workflow, "step": "board"})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["period"]["label"] == "Nov 2026" and data["period"]["start"] == "2026-11-01"
+    (kpi,) = data["kpis"]
+    assert kpi["label"] == "Revenue" and isinstance(kpi["value"], float)
+    assert kpi["change"] == pytest.approx((kpi["current"] - kpi["previous"]) / kpi["previous"])
+    bars, line = data["charts"]
+    assert bars["type"] == "bar" and bars["points"][0][1] >= bars["points"][-1][1]
+    assert line["type"] == "line" and line["points"][0][0] == "2026-01-01"
+    assert data["table"]["row_count"] > 5 and len(data["table"]["rows"]) == 5
+    assert data["filter_options"][0]["column"] == "region"
+    assert data["date_range"][0] >= "2026-01-01"
+
+    filtered = client.post("/api/dashboard", json={
+        "workflow": workflow, "step": "board", "overview": False,
+        "filters": {"region": ["North"]}, "date_to": "2026-06-30",
+    }).json()  # fmt: skip
+    assert filtered["period"]["label"] == "Jun 2026"
+    assert [p[0] for p in filtered["charts"][0]["points"]] == ["North"]
+    assert filtered["filter_options"] == [] and filtered["date_range"] is None
+
+
+@pytest.mark.parametrize(
+    ("step", "config", "message"),
+    [
+        ("this_year", {}, "step 'this_year' is not a dashboard"),
+        ("nope", {}, "unknown step 'nope'"),
+        ("board", {"kpis": [{"measure": {"sum": "nope"}}]}, "fix the problems in 'board' first"),
+    ],
+)
+def test_dashboard_problems_are_422(
+    client: TestClient, step: str, config: dict, message: str
+) -> None:
+    response = client.post("/api/dashboard", json={"workflow": with_board(**config), "step": step})
+    assert response.status_code == 422
+    assert response.json()["detail"]["issues"][0]["message"] == message
+
+
+def test_dashboard_bad_filter_column_is_422(client: TestClient) -> None:
+    response = client.post("/api/dashboard", json={
+        "workflow": with_board(), "step": "board", "filters": {"colour": ["red"]},
+    })  # fmt: skip
+    assert response.status_code == 422
+    assert "no input has that column" in response.json()["detail"]["issues"][0]["message"]
+
+
+def test_run_skips_dashboards_and_refuses_to_run_one(client: TestClient) -> None:
+    workflow = with_board(kpis=[{"measure": {"sum": "revenue"}}])
+    response = client.post("/api/run", json={"workflow": workflow})
+    assert response.status_code == 200 and response.json()["ok"]
+    assert response.json()["steps"]["board"]["outputs"] == {}
+    response = client.post("/api/run", json={"workflow": workflow, "steps": ["board"]})
+    assert response.status_code == 422

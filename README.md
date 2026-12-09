@@ -73,6 +73,7 @@ With `npm run dev` running, the interactive API docs are at <http://localhost:80
 | `POST /api/uploads?filename=x.csv` | Upload a CSV (raw body, max 100 MB) as `uploads.main.<name>` |
 | `POST /api/validate` | Check a workflow: per step status, issues and output columns |
 | `POST /api/run` | Run a workflow (or only `steps`): first 1,000 rows, row count and profile per output |
+| `POST /api/dashboard` | Numbers of a dashboard step for the given filters: KPIs, chart points, table |
 | `GET /api/workflows`, `GET`/`PUT /api/workflows/{name}` | List, load and save files in `workflows/` |
 
 The workflow format is described in [docs/workflow-format.md](docs/workflow-format.md).

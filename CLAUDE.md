@@ -171,6 +171,9 @@ overruled. The alternatives are listed in `docs/overnight-report.md`.
 | N1 | **Dashboard config shape:** `inputs` (list), optional `title`, `date: {column, period}` (month/quarter/year), `filters` (columns), `kpis` and `charts` as lists of widgets with `measure: {function: column}` (same functions as Summarize), optional `label` and `source` (one of the inputs; default the first), chart `type` auto/bar/line, optional `table: {source, columns}`. |
 | N2 | The writer puts a **dashboard step in block style, one line per field and per widget** (other steps stay one line each), so Git diffs stay readable. |
 | N3 | A dashboard has **no output ports**; referencing it from another step is an error; `/api/run` with `steps: [board]` is a 422 "is a dashboard". |
+| N4 | **`POST /api/dashboard`** `{workflow, step, filters: {column: [values]}, date_from, date_to, overview}` → period, KPIs, chart points, detail table, and (with `overview`) filter lists and the date range. Dashboard problems are 422 `{detail: {issues}}`, failed queries 500. One query per tile group / chart, built on the input's CTE chain (`app/engine/dashboard.py`). |
+| N5 | **Latest complete period:** the period containing the "as of" day (end of the date filter, else the latest date in the data) if that day is the period's last day, otherwise the period before. A KPI tile shows the **total for the filtered rows** as its main number, plus that period's value and the change vs the period before. |
+| N6 | **Charts:** over a date column values are grouped per `date.period` (month if no date is set) and rows with an empty date are left out; bars show the **20 largest** values (empty is a category of its own); a filter or date range applies to every input that has that column. |
 
 ## Notes and gotchas
 
