@@ -71,10 +71,16 @@ step's default port (listed first below).
 - **join**: `inner` has the matched rows, `left_unmatched` the left rows without a match and
   `right_unmatched` the right rows without a match. Join keys with the same name on both sides
   appear once. Any other right-side column whose name already exists gets the suffix `_right`;
-  if that name is also taken, `_right_2`, `_right_3` and so on.
-- **union**: `by_name` matches columns by name and fills missing ones with NULL; `by_position`
-  matches by position and needs the same number of columns.
-- **summarize**: functions are `sum`, `avg`, `min`, `max`, `count`, `count_distinct`.
+  if that name is also taken, `_right_2`, `_right_3` and so on. Empty (NULL) keys never match.
+  Keys must have the same type (numbers of different kinds are fine); a right-side row that
+  matches several left rows appears once per match.
+- **union**: `by_name` matches columns by name (ignoring case), fills missing ones with NULL and
+  adds new columns in order of first appearance; `by_position` matches by position, takes the
+  first input's names and needs the same number of columns. Numbers of different kinds are
+  widened (integer → decimal → double); other type differences are an error.
+- **summarize**: functions are `sum`, `avg`, `min`, `max`, `count`, `count_distinct`. `sum`
+  and `avg` need a number column. `count` and `count_distinct` count non-empty values. Rows with
+  an empty (NULL) group value form their own group; without `group_by` the result is one row.
 - **sort**: NULLs sort last. The order applies to this step's output; later steps do not
   guarantee they keep it.
 
