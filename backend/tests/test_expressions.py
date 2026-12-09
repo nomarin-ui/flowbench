@@ -132,6 +132,12 @@ def test_columns_are_resolved_case_insensitively_and_quoted() -> None:
     assert parsed.tree.sql("duckdb") == '"quantity" * "unit_price" + LENGTH("City")'
 
 
+def test_a_lone_column_is_resolved_too() -> None:
+    parsed = parse_expression("city", COLUMNS)
+    assert parsed.columns == ["City"]
+    assert parsed.tree.sql("duckdb") == '"City"'
+
+
 def test_ambiguous_column_names_must_be_exact() -> None:
     columns = ["Region", "region"]
     assert parse_expression('"Region" = 1', columns).columns == ["Region"]

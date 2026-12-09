@@ -109,6 +109,7 @@ Agreed with the project owner; change only after asking.
 | D27 | 2026-12-09 | **YAML quoting:** the writer double-quotes any text a YAML 1.1 or 1.2 parser could read as a boolean, null, number or date, or that starts with a special character or space. The loader **rejects** such values unquoted wherever text is expected, with a "write it as \"...\"" message; never converts silently. Anchors/aliases are rejected. Plain `yaml.safe_load` must read our files the same as our loader (tested). |
 | D28 | 2026-12-09 | Workflows with **broken steps can be loaded and saved, but not run**. Steps downstream of a broken step are "blocked", not errors. |
 | D29 | 2026-12-09 | **Expressions are always DuckDB-flavoured SQL**, whatever the target; the compiler writes them out in the target's dialect, so workflows stay portable. Column names match case-insensitively and are rewritten to exact, quoted names. The function allowlist is a set of SQLGlot node types in `backend/app/engine/expressions.py`; every allowed function has a test that it parses and runs in DuckDB. |
+| D30 | 2026-12-09 | **Select casts use TRY_CAST** (values that can't be converted become NULL, the run doesn't fail); `decimal` = DECIMAL(38, 9). Column names are matched case-insensitively everywhere and must be unique ignoring case within a step's output. *(Implementation choice in step 5; owner may revisit.)* |
 
 ## Phase 1 plan (approved 2026-12-09)
 
@@ -155,7 +156,8 @@ flowbench/
 │   │   ├── main.py       # FastAPI app; GET /api/health
 │   │   ├── demo_data.py  # seeded demo data generator (npm run demo-data)
 │   │   ├── engine/       # workflow.py (format, YAML), graph.py (checks, order),
-│   │   │                 # expressions.py (expression validator); planner/compiler next
+│   │   │                 # expressions.py, columns.py, planner.py, compiler.py,
+│   │   │                 # tools/ (one module per tool: plan() + compile())
 │   │   └── targets/      # execution targets: base.py (interface), duckdb_target.py
 │   └── tests/
 ├── frontend/             # Vite React-TS app

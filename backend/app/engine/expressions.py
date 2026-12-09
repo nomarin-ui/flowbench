@@ -11,7 +11,6 @@ portable; the compiler writes them out in the target's dialect.
 
 from __future__ import annotations
 
-import difflib
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -19,6 +18,8 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
 from sqlglot.tokens import TokenType
+
+from app.engine.columns import ColumnError, resolve_name
 
 EXPRESSION_DIALECT = "duckdb"
 MAX_EXPRESSION_LENGTH = 5000
@@ -109,25 +110,19 @@ def parse_expression(text: str, columns: Sequence[str]) -> ParsedExpression:
         name = _resolve(column.name, columns)
         if name not in used:
             used.append(name)
-        column.replace(exp.column(name, quoted=True))
+        resolved = exp.column(name, quoted=True)
+        if column is tree:
+            tree = resolved  # the whole expression is one column: replace() can't swap the root
+        else:
+            column.replace(resolved)
     return ParsedExpression(tree, used)
 
 
 def _resolve(name: str, columns: Sequence[str]) -> str:
-    if name in columns:
-        return name
-    matches = [c for c in columns if c.lower() == name.lower()]
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
-        options = ", ".join(f'"{m}"' for m in matches)
-        raise ExpressionError(f"column '{name}' is ambiguous: write one of {options} exactly")
-    message = f"unknown column '{name}'"
-    close = difflib.get_close_matches(name.lower(), [c.lower() for c in columns], n=1)
-    if close:
-        suggestion = next(c for c in columns if c.lower() == close[0])
-        message += f" (did you mean '{suggestion}'?)"
-    raise ExpressionError(message)
+    try:
+        return resolve_name(name, columns)
+    except ColumnError as exc:
+        raise ExpressionError(str(exc)) from exc
 
 
 def _not_allowed(node: exp.Expression, *, is_root: bool) -> str:

@@ -60,9 +60,10 @@ step's default port (listed first below).
 
 ### Rules per tool
 
-- **select**: without `keep`, all columns are kept in their original order. `keep` and `drop`
-  cannot both be set. Cast types: `string`, `integer`, `decimal`, `double`, `boolean`, `date`,
-  `timestamp`.
+- **select**: without `keep`, all columns are kept in their original order; with `keep`,
+  in the order listed. `keep` and `drop` cannot both be set. Cast types: `string`, `integer`,
+  `decimal` (38 digits, 9 after the point), `double`, `boolean`, `date`, `timestamp`. A value
+  that can't be converted becomes empty (NULL) rather than stopping the run.
 - **filter**: rows where the condition is true go to `true`. Rows where it is false **or NULL**
   go to `false`, so no row is lost.
 - **formula**: assignments run in order; an expression may use columns created earlier in the
@@ -76,6 +77,11 @@ step's default port (listed first below).
 - **summarize**: functions are `sum`, `avg`, `min`, `max`, `count`, `count_distinct`.
 - **sort**: NULLs sort last. The order applies to this step's output; later steps do not
   guarantee they keep it.
+
+### Column names
+
+Column names are matched without regard to case everywhere (as in DuckDB and Databricks), so
+`Region` finds `region`. Within one step's output, names must differ ignoring case.
 
 ### Expressions
 
