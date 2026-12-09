@@ -204,7 +204,8 @@ function RowButtons({
   )
 }
 
-const NOT_CONNECTED = 'Connect an input on the canvas to pick from its columns.'
+const NOT_CONNECTED =
+  'Columns to pick from appear once this step’s input is connected and the steps before it work.'
 
 /** Check for a new name in an ordered map (formula columns, measure names). */
 function nameCheck(others: string[]) {
@@ -553,7 +554,8 @@ function JoinForm({ config, issues, columns, onChange }: FormProps) {
           />
         </div>
       ))}
-      <button type="button" onClick={add}>
+      {/* Wait for both sides' columns, so the first key pair isn't a guess. */}
+      <button type="button" onClick={add} disabled={!left || !right}>
         + Add key
       </button>
     </Section>

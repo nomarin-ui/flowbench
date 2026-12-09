@@ -79,14 +79,64 @@
 
 .workspace {
   display: grid;
-  grid-template-rows: 1fr minmax(160px, 38%);
+  /* The data area keeps about 45% of the height (at least 220px), also at 1366×768. */
+  grid-template-rows: minmax(0, 1fr) minmax(220px, 45%);
   min-width: 0;
+  min-height: 0;
+}
+
+.canvas-area {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
 }
 
 .canvas {
   position: relative;
+  flex: 1;
   min-height: 0;
+}
+
+/* ---------------------------------------------------------------- getting started */
+
+.getting-started {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 4px 12px;
+  background: #eef4fb;
+  border-bottom: 1px solid #c9dbef;
+  font-size: 12px;
+}
+
+.getting-started button {
+  padding: 2px 8px;
+}
+
+.getting-started ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.getting-started li::marker {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.getting-started .close {
+  margin-left: auto;
+}
+
+.topbar .help {
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-weight: 700;
 }
 
 .canvas-hint {
@@ -207,10 +257,6 @@
   gap: 4px;
 }
 
-.results.empty {
-  color: var(--muted);
-}
-
 .results-header {
   display: flex;
   align-items: center;
@@ -300,6 +346,24 @@
 .config-row > input,
 .config-row > .commit-input {
   flex: 1 1 80px;
+}
+
+/* Calculation rows: name = function on the first line, column and buttons on the second. */
+.measure-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+}
+
+.measure-row > :nth-child(4) {
+  grid-column: 1 / 4;
+}
+
+.measure-row > :nth-child(5) {
+  grid-column: 4;
+}
+
+.measure-row > .field-issues {
+  grid-column: 1 / -1;
 }
 
 .config-row .field-issues {
@@ -413,30 +477,39 @@ button.danger {
 
 /* ---------------------------------------------------------------- data grid */
 
-.sql {
+.sql-toggle {
   margin-left: auto;
-  position: relative;
-}
-
-.sql summary {
-  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 2px 4px;
   color: var(--accent);
 }
 
-.sql pre {
-  position: absolute;
-  right: 0;
-  bottom: 1.6em;
-  z-index: 10;
-  max-width: 70vw;
-  max-height: 50vh;
-  overflow: auto;
-  margin: 0;
-  padding: 8px 12px;
-  background: var(--panel);
+/* Opens below the header, inside the data area, pushing the grid down. */
+.sql-box {
+  position: relative;
+  flex: 0 1 auto;
+  max-height: 40%;
+  min-height: 48px;
+  display: flex;
   border: 1px solid var(--line);
   border-radius: 6px;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+  background: var(--bg);
+}
+
+.sql-box pre {
+  flex: 1;
+  margin: 0;
+  padding: 8px 72px 8px 12px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.sql-box .copy {
+  position: absolute;
+  top: 6px;
+  right: 18px;
+  padding: 2px 10px;
   font-size: 12px;
 }
 
@@ -522,4 +595,81 @@ button.danger {
 
 .grid-empty {
   padding: 8px;
+}
+
+/* ---------------------------------------------------------------- data area states */
+
+.results-message {
+  margin: auto;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.results-error {
+  border: 1px solid #f1c4c4;
+  background: #fdf2f2;
+  color: var(--error);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.results-error p,
+.results-error ul {
+  margin: 0;
+}
+
+.results-error ul {
+  padding-left: 18px;
+  margin-top: 4px;
+}
+
+.results-data {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.results-data.stale .grid-scroll {
+  opacity: 0.4;
+}
+
+.spinner-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: auto;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.spinner-box.overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+button.link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  font-weight: 600;
 }

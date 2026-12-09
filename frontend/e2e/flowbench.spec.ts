@@ -1,0 +1,301 @@
+// The roadmap demo, end to end, in Edge at laptop size. Screenshots go to
+// e2e-results/screenshots/ so a person can look at what the tests saw.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+const SHOTS = resolve(import.meta.dirname, '../e2e-results/screenshots')
+const DEMO_STEPS = [
+  'lines',
+  'orders',
+  'customers',
+  'with_order',
+  'joined',
+  'revenue',
+  'this_year',
+  'by_region',
+  'ranked',
+]
+
+const shot = (page: Page, name: string) => page.screenshot({ path: resolve(SHOTS, `${name}.png`) })
+const node = (page: Page, name: string) => page.locator(`.react-flow__node[data-id="${name}"]`)
+const dataArea = (page: Page) => page.getByRole('region', { name: 'Data' })
+const runButton = (page: Page) => page.getByRole('button', { name: /^(Run|Running…)$/ })
+const rowCount = (page: Page) => dataArea(page).getByText(/^[\d.,\s]+ rows/)
+
+/** Click a step, after fitting the view like a user would when steps are out of sight. */
+async function clickStep(page: Page, name: string) {
+  await page.locator('.react-flow__controls-fitview').click()
+  await node(page, name).click()
+}
+
+/** Start with the getting started hint already dismissed. */
+async function skipHint(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('flowbench.gettingStarted.dismissed', '1'))
+}
+
+async function openDemo(page: Page) {
+  await page.getByLabel('Open workflow').selectOption('revenue-by-region')
+  await expect(node(page, 'ranked')).toBeVisible()
+}
+
+/** Is `inner` completely inside `outer` on screen? */
+async function inside(inner: Locator, outer: Locator) {
+  const a = await inner.boundingBox()
+  const b = await outer.boundingBox()
+  if (!a || !b) return false
+  return (
+    a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
+  )
+}
+
+/** Drag from one step's output dot to another step's input dot. */
+async function connect(page: Page, from: string, port: string, to: string, slot: string) {
+  const source = node(page, from).locator(`[data-handleid="out:${port}"]`)
+  const target = node(page, to).locator(`[data-handleid="in:${slot}"]`)
+  await source.hover()
+  await page.mouse.down()
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 })
+  await page.mouse.up()
+}
+
+test('1. getting started: shown on the first visit, dismissed for good, back with ?', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const hint = page.getByRole('region', { name: 'Getting started' })
+  await expect(hint).toBeVisible()
+  await expect(hint.getByRole('button', { name: 'Open the demo' })).toBeVisible()
+  await shot(page, '1-first-visit')
+  await hint.getByRole('button', { name: 'Got it' }).click()
+  await expect(hint).toBeHidden()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Open the demo' })).toBeHidden()
+  await page.getByRole('button', { name: 'Getting started' }).click()
+  await expect(hint).toBeVisible()
+})
+
+test('2. the demo: open it from the hint and see the data of every step', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Open the demo' }).click()
+  await expect(node(page, 'ranked')).toBeVisible()
+  // All steps fit on screen after opening.
+  const canvas = page.locator('.canvas')
+  await expect
+    .poll(async () => {
+      for (const name of DEMO_STEPS) if (!(await inside(node(page, name), canvas))) return name
+      return 'all inside'
+    })
+    .toBe('all inside')
+  await shot(page, '2-demo-opened')
+
+  for (const name of DEMO_STEPS) {
+    // With the settings panel open the canvas is narrower, so some steps are out of sight.
+    await clickStep(page, name)
+    await expect(dataArea(page).getByRole('strong')).toHaveText(name)
+    await expect(rowCount(page)).toBeVisible()
+    await expect(dataArea(page).locator('.grid tbody tr').first()).toBeVisible()
+    await shot(page, `2-step-${name}`)
+  }
+
+  // Filter outputs: true and false.
+  await node(page, 'this_year').click()
+  const trueRows = await rowCount(page).textContent()
+  await dataArea(page).getByRole('tab', { name: /false/ }).click()
+  await expect(rowCount(page)).not.toHaveText(trueRows!)
+  await shot(page, '2-this_year-false')
+})
+
+test('3. nothing selected: a clear message, and Run says why it is unavailable', async ({
+  page,
+}) => {
+  await skipHint(page)
+  await page.goto('/')
+  await expect(dataArea(page)).toContainText('open a workflow, to get started')
+  await openDemo(page)
+  await expect(dataArea(page)).toHaveText('Click a step on the canvas to see its data.')
+  await expect(runButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(runButton(page)).toHaveAttribute('title', 'Select a step on the canvas first')
+  await shot(page, '3-nothing-selected')
+  await node(page, 'lines').click()
+  await expect(rowCount(page)).toBeVisible()
+  await expect(runButton(page)).toHaveAttribute('aria-disabled', 'false')
+  await expect(runButton(page)).toHaveAttribute(
+    'title',
+    'Run the selected step again and refresh its data',
+  )
+})
+
+test('4. a typo: plain errors, a blocked step points at it, fixing it refreshes the data', async ({
+  page,
+}) => {
+  await skipHint(page)
+  await page.goto('/')
+  await openDemo(page)
+  await node(page, 'this_year').click()
+  await expect(rowCount(page)).toBeVisible()
+  const condition = page.getByLabel('Condition')
+  await condition.fill("stats = 'completed'")
+  const alert = dataArea(page).getByRole('alert')
+  await expect(alert).toContainText('This step can’t run yet')
+  await expect(alert).toContainText("unknown column 'stats'")
+  await expect(runButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(runButton(page)).toHaveAttribute('title', /"this_year" can’t run: unknown column/)
+  await shot(page, '4-typo')
+
+  await clickStep(page, 'by_region')
+  await expect(alert).toContainText('A step before this one (this_year) has a problem')
+  await expect(runButton(page)).toHaveAttribute('title', 'Fix "this_year" first')
+  await shot(page, '4-blocked')
+
+  // The link selects the broken step; fixing it brings data back without pressing Run.
+  await alert.getByRole('button', { name: 'this_year' }).click()
+  await page.getByLabel('Condition').fill("status = 'completed'")
+  await expect(rowCount(page)).toBeVisible()
+  await expect(dataArea(page).getByRole('alert')).toHaveCount(0)
+  await shot(page, '4-fixed')
+})
+
+test('5. build Input → Join → Filter → Summarize from scratch and save it', async ({ page }) => {
+  await skipHint(page)
+  await page.goto('/')
+  await page.getByLabel('Workflow name').fill('e2e-built')
+
+  // The first step by drag and drop, the others by clicking the palette.
+  await page
+    .locator('.palette-tool', { hasText: 'Input' })
+    .dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 520, y: 260 } })
+  await expect(node(page, 'input_1')).toBeVisible()
+  await page.getByLabel('Table').selectOption('demo.sales.orders')
+  await page.getByLabel('Step name').fill('orders')
+  await page.getByLabel('Step name').press('Enter')
+  await expect(rowCount(page)).toBeVisible()
+
+  await page.locator('.palette-tool', { hasText: 'Input' }).click()
+  await page.getByLabel('Table').selectOption('demo.sales.stores')
+  await page.getByLabel('Step name').fill('stores')
+  await page.getByLabel('Step name').press('Enter')
+  await page.locator('.palette-tool', { hasText: 'Join' }).click()
+  await page.locator('.palette-tool', { hasText: 'Filter' }).click()
+  await page.locator('.palette-tool', { hasText: 'Summarize' }).click()
+  await page.locator('.react-flow__pane').click({ position: { x: 5, y: 5 } })
+  await page.locator('.react-flow__controls-fitview').click()
+
+  await connect(page, 'orders', 'out', 'join_1', 'left')
+  await connect(page, 'stores', 'out', 'join_1', 'right')
+  await connect(page, 'join_1', 'inner', 'filter_1', 'input')
+  await connect(page, 'filter_1', 'true', 'summarize_1', 'input')
+  await expect(page.locator('.react-flow__edge')).toHaveCount(4)
+
+  await clickStep(page, 'join_1')
+  await page.getByRole('button', { name: '+ Add key' }).click()
+  await expect(page.getByLabel('Left key 1')).toHaveValue('store_id')
+  await expect(rowCount(page)).toBeVisible()
+
+  await clickStep(page, 'filter_1')
+  await page.getByLabel('Condition').fill("status = 'completed'")
+  await expect(rowCount(page)).toBeVisible()
+
+  await clickStep(page, 'summarize_1')
+  await page.getByRole('button', { name: '+ Add group column' }).click()
+  await page.getByLabel('Group column 1').selectOption('region')
+  await page.getByRole('button', { name: '+ Add calculation' }).click()
+  await page.getByLabel(/^Function for /).selectOption('count_distinct')
+  await page.getByLabel(/^Column for /).selectOption('order_id')
+  await page.getByLabel('Output name 1').fill('orders')
+  await page.getByLabel('Output name 1').press('Enter')
+  await expect(dataArea(page).locator('.col-name')).toHaveText(['region', 'orders'])
+  await shot(page, '5-built')
+
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('status').first()).toContainText('Saved')
+  const saved = readFileSync(
+    resolve(import.meta.dirname, '../e2e-results/workflows/e2e-built.yaml'),
+    'utf8',
+  )
+  expect(saved).toContain('summarize_1: {tool: summarize, input: filter_1, group_by: [region]')
+  expect(saved).toContain('keys: [store_id]')
+})
+
+test('6. layout at 1366×768: data area fully visible, selected step stays in view', async ({
+  page,
+}) => {
+  await skipHint(page)
+  await page.goto('/')
+  await openDemo(page)
+  const viewport = page.viewportSize()!
+  const area = (await dataArea(page).boundingBox())!
+  expect(area.y + area.height).toBeLessThanOrEqual(viewport.height)
+  expect(area.height).toBeGreaterThanOrEqual(220)
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(viewport.height)
+
+  // The rightmost step, then the settings panel narrows the canvas: the step stays visible.
+  await node(page, 'ranked').click()
+  await expect(page.getByRole('complementary', { name: 'Step settings' })).toBeVisible()
+  await expect.poll(() => inside(node(page, 'ranked'), page.locator('.canvas'))).toBe(true)
+  await expect(rowCount(page)).toBeVisible()
+  await shot(page, '6-rightmost-selected')
+})
+
+test('8. SQL opens below its toggle, inside the data area, and closes again', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await skipHint(page)
+  await page.goto('/')
+  await openDemo(page)
+  await node(page, 'revenue').click()
+  await expect(rowCount(page)).toBeVisible()
+  const canvasBefore = await page.locator('.canvas').boundingBox()
+  const area = (await dataArea(page).boundingBox())!
+  const grid = dataArea(page).locator('.grid-scroll')
+  const gridBefore = (await grid.boundingBox())!
+  await shot(page, '8-sql-closed')
+
+  const toggle = page.getByRole('button', { name: '▶ SQL' })
+  await toggle.click()
+  const box = page.getByRole('region', { name: 'SQL' })
+  await expect(box).toContainText('SELECT')
+  const toggleBox = (await page.getByRole('button', { name: '▼ SQL' }).boundingBox())!
+  const sqlBox = (await box.boundingBox())!
+  expect(sqlBox.y).toBeGreaterThanOrEqual(toggleBox.y + toggleBox.height)
+  expect(sqlBox.y + sqlBox.height).toBeLessThanOrEqual(area.y + area.height)
+  expect(sqlBox.height).toBeLessThanOrEqual(area.height * 0.4 + 2)
+  // The SQL is long: it scrolls inside its own box.
+  expect(await box.locator('pre').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  expect(await page.locator('.canvas').boundingBox()).toEqual(canvasBefore)
+  const gridOpen = (await grid.boundingBox())!
+  expect(gridOpen.y).toBeGreaterThan(sqlBox.y + sqlBox.height - 1)
+  await box.getByRole('button', { name: 'Copy' }).click()
+  await expect(box.getByRole('button', { name: 'Copied' })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('SELECT')
+  await shot(page, '8-sql-open')
+
+  await page.getByRole('button', { name: '▼ SQL' }).click()
+  await expect(box).toBeHidden()
+  expect(await grid.boundingBox()).toEqual(gridBefore)
+  expect(await page.locator('.canvas').boundingBox()).toEqual(canvasBefore)
+})
+
+test.describe('dark mode', () => {
+  test.use({ colorScheme: 'dark' })
+
+  test('7. with the system in dark mode the app, canvas included, stays light', async ({
+    page,
+  }) => {
+    await skipHint(page)
+    await page.goto('/')
+    await openDemo(page)
+    await node(page, 'lines').click()
+    await expect(rowCount(page)).toBeVisible()
+    const background = await page
+      .locator('.react-flow')
+      .evaluate((el) => getComputedStyle(el).backgroundColor)
+    // Transparent or white, never React Flow's dark #141414.
+    expect(['rgba(0, 0, 0, 0)', 'rgb(255, 255, 255)']).toContain(background)
+    await shot(page, '7-dark-mode')
+  })
+})

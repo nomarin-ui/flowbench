@@ -7,11 +7,13 @@ export default defineConfig({
   server: {
     port: 5173,
     // Forward API calls to the FastAPI backend, so no CORS setup is needed in development.
+    // FLOWBENCH_API_URL lets the e2e tests point at their own backend.
     proxy: {
-      '/api': 'http://localhost:8000',
+      '/api': process.env.FLOWBENCH_API_URL ?? 'http://localhost:8000',
     },
   },
   test: {
     environment: 'jsdom',
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx'], // e2e/ is for Playwright
   },
 })

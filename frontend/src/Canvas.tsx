@@ -2,13 +2,14 @@ import {
   Background,
   Controls,
   ReactFlow,
+  useNodesInitialized,
   useReactFlow,
   type Connection,
   type Edge,
   type EdgeChangeset,
   type NodeChangeset,
 } from '@xyflow/react'
-import { useCallback, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 
 import type { PlanOut } from './api.ts'
 import {
@@ -37,13 +38,28 @@ interface CanvasProps {
   workflow: Workflow
   plan: PlanOut | null
   selected: string | null
+  /** Bumped when a workflow is opened or started: fit all its steps on screen. */
+  fitRequest: number
   onChange: (workflow: Workflow) => void
   onSelect: (step: string | null) => void
 }
 
 /** The workflow canvas. The workflow is the source of truth; nodes and edges follow it. */
-export function Canvas({ workflow, plan, selected, onChange, onSelect }: CanvasProps) {
-  const { screenToFlowPosition } = useReactFlow()
+const IN_VIEW_MARGIN = 24
+// Room around the steps when fitting; more on the left, where the zoom buttons are.
+const FIT_VIEW = {
+  padding: { top: '24px', bottom: '24px', left: '64px', right: '32px' },
+  maxZoom: 1.2,
+} as const
+
+export function Canvas({ workflow, plan, selected, fitRequest, onChange, onSelect }: CanvasProps) {
+  const { screenToFlowPosition, fitView, getInternalNode, getViewport, setViewport } = useReactFlow<
+    StepNodeType,
+    Edge
+  >()
+  const box = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  const nodesReady = useNodesInitialized()
   const [nodes, setNodes] = useState<StepNodeType[]>([])
   const [edges, setEdges] = useState<Edge[]>([])
 
@@ -63,6 +79,47 @@ export function Canvas({ workflow, plan, selected, onChange, onSelect }: CanvasP
     const selectedEdges = new Set(edges.filter((e) => e.selected).map((e) => e.id))
     setEdges(toEdges(workflow).map((e) => ({ ...e, selected: selectedEdges.has(e.id) })))
   }
+
+  // Track the canvas size: it changes when the settings panel opens or closes.
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) =>
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height }),
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // Fit all steps on screen when a workflow is opened, once its steps have been measured.
+  const fitted = useRef(-1)
+  useEffect(() => {
+    if (fitted.current === fitRequest || !nodesReady) return
+    const measured = Object.keys(workflow.steps).every((id) => getInternalNode(id)?.measured.width)
+    if (!measured) return
+    fitted.current = fitRequest
+    void fitView({ ...FIT_VIEW, duration: 200 })
+  }, [fitRequest, nodesReady, workflow, getInternalNode, fitView])
+
+  // Keep the selected step in view, e.g. after the settings panel made the canvas narrower.
+  useEffect(() => {
+    if (!selected || size.width === 0) return
+    const node = getInternalNode(selected)
+    if (!node) return
+    const { x, y, zoom } = getViewport()
+    const left = node.internals.positionAbsolute.x * zoom + x
+    const top = node.internals.positionAbsolute.y * zoom + y
+    const width = (node.measured.width ?? 160) * zoom
+    const height = (node.measured.height ?? 50) * zoom
+    const shift = (start: number, length: number, room: number) => {
+      if (start + length > room - IN_VIEW_MARGIN) return room - IN_VIEW_MARGIN - (start + length)
+      if (start < IN_VIEW_MARGIN) return IN_VIEW_MARGIN - start
+      return 0
+    }
+    const dx = shift(left, width, size.width)
+    const dy = shift(top, height, size.height)
+    if (dx !== 0 || dy !== 0) void setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 200 })
+  }, [selected, size, getInternalNode, getViewport, setViewport])
 
   const onNodesChange = useCallback(
     (changes: NodeChangeset<StepNodeType>) => {
@@ -134,7 +191,7 @@ export function Canvas({ workflow, plan, selected, onChange, onSelect }: CanvasP
   )
 
   return (
-    <div className="canvas" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+    <div className="canvas" ref={box} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       <ReactFlow<StepNodeType, Edge>
         nodes={nodes}
         edges={edges}
@@ -146,7 +203,9 @@ export function Canvas({ workflow, plan, selected, onChange, onSelect }: CanvasP
         onDelete={onDelete}
         onPaneClick={() => onSelect(null)}
         deleteKeyCode={['Delete', 'Backspace']}
+        forceColorMode="light"
         fitView
+        fitViewOptions={FIT_VIEW}
       >
         <Background gap={16} />
         <Controls showInteractive={false} />

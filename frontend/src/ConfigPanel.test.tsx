@@ -189,7 +189,7 @@ describe('select', () => {
 
   test('asks for an input first', () => {
     setup({ tool: 'select' })
-    expect(screen.getByText(/Connect an input/)).toBeTruthy()
+    expect(screen.getByText(/input is connected/)).toBeTruthy()
   })
 })
 
@@ -262,6 +262,11 @@ describe('join', () => {
     ])
     fireEvent.click(screen.getByRole('button', { name: 'Remove key 1' }))
     expect(config().keys).toEqual([{ left: 'order_id', right: 'store_id' }])
+  })
+
+  test('keys can be added only once both sides are known', () => {
+    setup({ tool: 'join', left: 'orders' })
+    expect(screen.getByRole('button', { name: '+ Add key' })).toHaveProperty('disabled', true)
   })
 
   test('the first key picks the same name on the right when there is one', () => {

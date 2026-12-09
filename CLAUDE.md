@@ -32,7 +32,7 @@ components, workflow file format, tool set, demo data plan and the phased roadma
 | --- | --- | --- |
 | Package manager | uv (`backend/pyproject.toml`, `backend/uv.lock`) | npm (`package-lock.json`) |
 | Runtime libraries | FastAPI, uvicorn, PyYAML | React (Vite react-ts template: Vite ^8.4, TypeScript ~7.0) |
-| Tests | pytest + httpx2 (for FastAPI's `TestClient`) | Vitest + @testing-library/react (+ its peer @testing-library/dom) + jsdom |
+| Tests | pytest + httpx2 (for FastAPI's `TestClient`) | Vitest + @testing-library/react (+ its peer @testing-library/dom) + jsdom; end to end: @playwright/test in the installed Edge (`npm run e2e`) |
 | Lint | Ruff (`ruff check`) | oxlint (run with `--deny-warnings`) |
 | Format | Ruff (`ruff format`) | Prettier |
 | Type checker | none for now (revisit later) | `tsc -b` runs as part of `npm run build` |
@@ -72,6 +72,9 @@ Working rules:
 - If something fails or is unclear in the architecture doc, stop and ask; don't invent
   requirements.
 - Keep it simple. Prefer fewer files and fewer dependencies. This is a small team project.
+- After every UI change: run `npm run e2e` **and look at the screenshots yourself**
+  (`frontend/e2e-results/screenshots/`) before saying something works. Unit tests in jsdom
+  don't show layout problems.
 - Never copy Alteryx names, icons or branding. We recreate functionality only.
 
 ## Decisions log
@@ -114,6 +117,9 @@ Agreed with the project owner; change only after asking.
 | D32 | 2026-12-09 | **Partial runs:** `/api/run` with `steps` runs each requested output whose own upstream chain is ok, even if other steps are broken; without `steps` the whole workflow must be ok (amends D28). |
 | D33 | 2026-12-09 | **Canvas Run = run the selected step's output on demand.** Results are cached in the browser, keyed on that step's own upstream chain (its config plus everything feeding it), so editing a downstream step keeps upstream previews. |
 | D34 | 2026-12-09 | **Select casts keep TRY_CAST, with a warning:** values non-empty before and empty after a cast are counted and returned as a warning in the run result (`warnings`, next to `error`), e.g. "312 values in `amount` couldn't be converted to decimal and are now empty". Tools can add such checks via `warning_checks()`. |
+| D35 | 2026-12-09 | **The data area explains itself:** selecting a step shows its data (cached or run at once); after an edit the selected step refreshes by itself about 1 s later (once validation is up to date); Run refreshes on demand. Loading shows a spinner; problems, blocked steps and failed runs are explained in plain words in the data area; Run's tooltip says what it does or why it is unavailable (`aria-disabled`, so the tooltip shows). Amends D33 (on demand only). |
+| D36 | 2026-12-09 | **Canvas:** always light (also in system dark mode); opening a workflow fits all steps on screen; the selected step is kept in view when the settings panel narrows the canvas. A dismissible **Getting started** hint (remembered in `localStorage`, back via **?**). SQL opens in a box below its toggle inside the data area (max ~40%, scrolls, Copy button). |
+| D37 | 2026-12-09 | **End-to-end tests:** `@playwright/test` in the installed Microsoft Edge (`channel: 'msedge'`, no browser download), `npm run e2e`, at 1366×657 (a 1366×768 screen minus browser bars), one test in dark mode. Own servers on ports 8099/5199 with small demo data and a copy of `workflows/` (Vite runs with `--bypass-lock` so it can run next to `npm run dev`). Screenshots in `frontend/e2e-results/` (gitignored). |
 
 ## Phase 1 plan (approved 2026-12-09)
 
@@ -155,6 +161,10 @@ and caching; undo; anything Databricks.
 
 ## Known limitations (revisit before Phase 3)
 
+- **Auto-refresh after edits (D35)** runs a query about 1 s after every valid edit of the
+  selected step. On Databricks every refresh costs warehouse time: revisit (e.g. refresh only
+  on Run, or a longer delay) before Phase 3.
+
 - **Decimals are sent to the browser as JSON numbers** (D31): large or very precise decimals
   lose precision in the browser (beyond about 15 significant digits). Consider sending them
   as text, or text plus number, before company data arrives in Phase 3.
@@ -187,9 +197,10 @@ flowbench/
 │   └── tests/
 ├── frontend/             # Vite React-TS app
 │   ├── package.json, vite.config.ts (dev proxy + Vitest config), tsconfig*.json
+│   ├── playwright.config.ts, e2e/ (end-to-end tests, npm run e2e; results in e2e-results/)
 │   ├── .oxlintrc.json, .prettierrc.json
 │   └── src/              # App.tsx (top bar, state), Canvas.tsx, StepNode.tsx, Palette.tsx,
-│                         # ResultPanel.tsx, ConfigPanel.tsx + ToolForms.tsx (settings);
+│                         # ResultPanel.tsx (data area), GettingStarted.tsx, status.ts (can it run?), ConfigPanel.tsx + ToolForms.tsx (settings);
 │                         # DataGrid.tsx (preview grid, TanStack Table v9 + Virtual);
 │                         # api.ts (typed client), workflow.ts (edits), config.ts (form helpers),
 │                         # canvasGraph.ts, usePreviews.ts (D33 cache); tests as *.test.ts(x)

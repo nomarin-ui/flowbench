@@ -8,7 +8,9 @@ import { chainKey, makeRef, type Workflow } from './workflow.ts'
 
 export interface Preview {
   state: 'idle' | 'running' | 'done' | 'failed'
+  /** The result; while idle or running, the step's previous result (if any), marked stale. */
   result?: ResultOut
+  stale?: boolean
   message?: string
 }
 
@@ -18,6 +20,8 @@ export function previewKey(workflow: Workflow, step: string, port: string): stri
 
 export function usePreviews() {
   const cache = useRef(new Map<string, ResultOut>())
+  // The last result per step output, whatever its chain: shown dimmed while refreshing.
+  const last = useRef(new Map<string, ResultOut>())
   const running = useRef(new Map<string, Promise<void>>())
   const [, setVersion] = useState(0)
   const [failures, setFailures] = useState(new Map<string, string>())
@@ -28,9 +32,11 @@ export function usePreviews() {
       const key = previewKey(workflow, step, port)
       const result = cache.current.get(key)
       if (result) return { state: 'done', result }
-      if (running.current.has(key)) return { state: 'running' }
+      const previous = last.current.get(`${step}::${port}`)
+      const stale = previous ? { result: previous, stale: true } : {}
+      if (running.current.has(key)) return { state: 'running', ...stale }
       const message = failures.get(key)
-      return message ? { state: 'failed', message } : { state: 'idle' }
+      return message ? { state: 'failed', message } : { state: 'idle', ...stale }
     },
     [failures],
   )
@@ -44,9 +50,11 @@ export function usePreviews() {
         const result = plan.steps[step]?.outputs[port]?.result
         if (result) {
           cache.current.set(key, result)
+          last.current.set(`${step}::${port}`, result)
           setFailures((f) => without(f, key))
         } else {
-          const why = plan.steps[step]?.issues[0]?.message ?? 'this step can’t run yet'
+          const issue = plan.steps[step]?.issues[0]?.message
+          const why = issue ? `This step can’t run yet: ${issue}` : 'This step can’t run yet.'
           setFailures((f) => new Map(f).set(key, why))
         }
       } catch (error) {
@@ -63,7 +71,9 @@ export function usePreviews() {
   }, [])
 
   const forget = useCallback((workflow: Workflow, step: string, port: string) => {
-    cache.current.delete(previewKey(workflow, step, port))
+    const key = previewKey(workflow, step, port)
+    cache.current.delete(key)
+    setFailures((f) => without(f, key))
   }, [])
 
   return { get, run, forget }

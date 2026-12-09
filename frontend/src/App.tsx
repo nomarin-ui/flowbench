@@ -6,8 +6,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type PlanOut, type TableOut, type WorkflowSummary } from './api.ts'
 import { Canvas } from './Canvas.tsx'
 import { ConfigPanel } from './ConfigPanel.tsx'
+import { GettingStarted } from './GettingStarted.tsx'
 import { Palette } from './Palette.tsx'
 import { ResultPanel } from './ResultPanel.tsx'
+import { readiness, runTooltip } from './status.ts'
 import { usePreviews } from './usePreviews.ts'
 import {
   addStep,
@@ -21,17 +23,34 @@ import {
 } from './workflow.ts'
 
 const VALIDATE_DELAY_MS = 250
+/** After an edit, the selected step's data refreshes this long after validation (≈ 1 s in all). */
+const REFRESH_DELAY_MS = 750
+const DEMO = 'revenue-by-region'
+const HINT_KEY = 'flowbench.gettingStarted.dismissed'
+
+function hintDismissed(): boolean {
+  try {
+    return localStorage.getItem(HINT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 function App() {
   const [workflow, setWorkflow] = useState<Workflow>(() => emptyWorkflow())
   const [dirty, setDirty] = useState(false)
-  const [plan, setPlan] = useState<PlanOut | null>(null)
+  // The last validation, and the workflow it was for (to know whether it is up to date).
+  const [checked, setChecked] = useState<{ plan: PlanOut; workflow: Workflow } | null>(null)
+  const plan = checked?.plan ?? null
+  const planIsCurrent = checked?.workflow === workflow
   const [planError, setPlanError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [port, setPort] = useState<string | null>(null)
   const [saved, setSaved] = useState<WorkflowSummary[]>([])
   const [notice, setNotice] = useState<string | null>(null)
   const [tables, setTables] = useState<TableOut[] | null>(null)
+  const [showHint, setShowHint] = useState(() => !hintDismissed())
+  const [fitRequest, setFitRequest] = useState(0)
   const previews = usePreviews()
 
   const change = useCallback((next: Workflow) => {
@@ -48,7 +67,7 @@ function App() {
         .validate(workflow)
         .then((result) => {
           if (id !== latest.current) return
-          setPlan(result)
+          setChecked({ plan: result, workflow })
           setPlanError(null)
         })
         .catch((error: unknown) => {
@@ -81,28 +100,34 @@ function App() {
   const selectedTool = selected ? workflow.steps[selected]?.tool : undefined
   const ports = toolInfo(selectedTool ?? '')?.ports ?? []
   const activePort = port && ports.includes(port) ? port : (ports[0] ?? null)
-  const stepStatus = selected ? plan?.steps[selected]?.status : undefined
+  const stepState = readiness(workflow, plan, selected)
   const preview =
     selected && activePort
       ? previews.get(workflow, selected, activePort)
       : { state: 'idle' as const }
+  const running = stepState.kind === 'ready' && preview.state === 'running'
+  const canRun = stepState.kind === 'ready' && !running
 
-  // Selecting a step that can run previews it on demand (cached per upstream chain). Only when
-  // the selection or the step's readiness changes, not on every edit.
+  // The selected step's data shows by itself: at once when a step is selected, and about a
+  // second after an edit (once validation is up to date). Results are cached per upstream
+  // chain (D33), so going back to a step shows its data without running again.
   const { run: runPreview, forget: forgetPreview } = previews
-  const autoRan = useRef('')
+  const lastTarget = useRef('')
   const previewState = preview.state
+  const stepReady = stepState.kind === 'ready'
   useEffect(() => {
-    const trigger = `${selected}|${activePort}|${stepStatus}`
-    if (trigger === autoRan.current) return
-    autoRan.current = trigger
-    if (selected && activePort && stepStatus === 'ok' && previewState === 'idle') {
+    if (!selected || !activePort || !planIsCurrent || !stepReady || previewState !== 'idle') return
+    const target = `${selected}|${activePort}`
+    const delay = target === lastTarget.current ? REFRESH_DELAY_MS : 0
+    const timer = setTimeout(() => {
+      lastTarget.current = target
       void runPreview(workflow, selected, activePort)
-    }
-  }, [selected, activePort, stepStatus, previewState, workflow, runPreview])
+    }, delay)
+    return () => clearTimeout(timer)
+  }, [selected, activePort, planIsCurrent, stepReady, previewState, workflow, runPreview])
 
   const runSelected = () => {
-    if (!selected || !activePort) return
+    if (!canRun || !selected || !activePort) return
     forgetPreview(workflow, selected, activePort)
     void runPreview(workflow, selected, activePort)
   }
@@ -141,6 +166,7 @@ function App() {
     setWorkflow(emptyWorkflow())
     setDirty(false)
     select(null)
+    setFitRequest((n) => n + 1)
   }
 
   const open = async (name: string) => {
@@ -150,9 +176,19 @@ function App() {
       setWorkflow({ ...loaded, layout: loaded.layout ?? {} })
       setDirty(false)
       select(null)
+      setFitRequest((n) => n + 1)
       setNotice(`Opened ${name}`)
     } catch (error) {
       setNotice(error instanceof ApiError ? error.message : String(error))
+    }
+  }
+
+  const dismissHint = () => {
+    setShowHint(false)
+    try {
+      localStorage.setItem(HINT_KEY, '1')
+    } catch {
+      // Private mode or storage off: the hint just comes back next time.
     }
   }
 
@@ -200,38 +236,60 @@ function App() {
         <button type="button" onClick={() => void save()}>
           Save
         </button>
+        {/* aria-disabled, not disabled: browsers hide tooltips on disabled buttons. */}
         <button
           type="button"
           className="primary"
           onClick={runSelected}
-          disabled={!selected || stepStatus !== 'ok'}
-          title={selected ? 'Run the selected step' : 'Select a step to run it'}
+          aria-disabled={!canRun}
+          title={runTooltip(stepState, selected, running)}
         >
-          Run
+          {running ? 'Running…' : 'Run'}
         </button>
         <span className="notice" role="status">
           {planError ?? notice}
         </span>
+        <button
+          type="button"
+          className="help"
+          aria-label="Getting started"
+          title="Show the getting started hint"
+          aria-pressed={showHint}
+          onClick={() => (showHint ? dismissHint() : setShowHint(true))}
+        >
+          ?
+        </button>
       </header>
       <Palette onAdd={addFromPalette} />
       <main className="workspace">
-        <ReactFlowProvider>
-          <Canvas
-            workflow={workflow}
-            plan={plan}
-            selected={selected}
-            onChange={change}
-            onSelect={select}
-          />
-        </ReactFlowProvider>
+        <div className="canvas-area">
+          {showHint && (
+            <GettingStarted
+              demoAvailable={saved.some((w) => w.name === DEMO && !w.error)}
+              onOpenDemo={() => void open(DEMO)}
+              onClose={dismissHint}
+            />
+          )}
+          <ReactFlowProvider>
+            <Canvas
+              workflow={workflow}
+              plan={plan}
+              selected={selected}
+              fitRequest={fitRequest}
+              onChange={change}
+              onSelect={select}
+            />
+          </ReactFlowProvider>
+        </div>
         <ResultPanel
           workflow={workflow}
-          plan={plan}
           step={selected}
           port={activePort}
           ports={ports}
           preview={preview}
+          state={stepState}
           onPort={setPort}
+          onSelect={select}
         />
       </main>
       {selected && selected in workflow.steps && (

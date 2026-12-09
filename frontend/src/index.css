@@ -1,4 +1,6 @@
 :root {
+  /* Always light, also when the system is in dark mode (form controls, scroll bars). */
+  color-scheme: light;
   --bg: #f6f7f9;
   --panel: #ffffff;
   --line: #d9dde3;
@@ -49,7 +51,8 @@ select,
   cursor: pointer;
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   cursor: default;
   opacity: 0.5;
 }

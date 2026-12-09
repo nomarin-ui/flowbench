@@ -52,9 +52,10 @@ This starts both parts in one terminal; press Ctrl+C to stop them.
   two inputs (top = left, bottom = right); Filter and Join have several outputs (T/F, =/L/R).
 - **Configure:** click a step; its settings open on the right. Problems show in red next to the
   field, and on the step itself.
-- **Preview:** selecting a step that is ready runs it and shows the first 1,000 rows below the
-  canvas, with the row count and a profile per column (distinct and empty values, min … max).
-  Results are cached; **Run** runs the selected step again.
+- **Data:** clicking a step shows its first 1,000 rows below the canvas, with the row count and a
+  profile per column (distinct and empty values, min … max). After you change its settings the
+  data refreshes by itself after about a second; **Run** refreshes it on demand. If a step can't
+  run, the data area says why. **▶ SQL** shows the query the step runs.
 - **Delete:** select a step or connection and press Delete (or use *Delete step*).
 - **Open / Save:** workflow files live in `workflows/` (e.g. `revenue-by-region.yaml`).
 
@@ -78,10 +79,22 @@ The workflow format is described in [docs/workflow-format.md](docs/workflow-form
 npm test          # backend (pytest) then frontend (Vitest)
 npm run lint      # Ruff check + format check, oxlint + Prettier check
 npm run format    # auto-fix formatting on both sides
+npm run e2e       # end-to-end tests in Edge (Playwright), with screenshots
 ```
+
+`npm run e2e` uses the Microsoft Edge that comes with Windows (no browser download) and starts
+its own backend and frontend (ports 8099 and 5199) on small generated demo data and a copy of
+`workflows/`, so it can run next to `npm run dev` and never changes your files. Results:
+screenshots in `frontend/e2e-results/screenshots/`, the full report with
+`npx playwright show-report e2e-results/report` (from `frontend/`).
 
 Each part can also be run on its own, e.g. `npm run test:api`, `npm run lint:web`,
 `npm run dev:api`.
+
+## Troubleshooting
+
+- **No data showing?** Stop all running `npm run dev` terminals, restart, and reload the page.
+  (An old server still running in the background can answer instead of the new one.)
 
 ## Project layout
 

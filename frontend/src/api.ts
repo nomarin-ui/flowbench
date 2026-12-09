@@ -76,15 +76,25 @@ export class ApiError extends Error {
   }
 }
 
+/** How long the browser waits for an answer (the server stops queries after 30 s). */
+const REQUEST_TIMEOUT_MS = 60_000
+
+export const SERVER_DOWN = 'Can’t reach the Flowbench server. Is `npm run dev` running?'
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(path, init)
-  } catch {
-    throw new ApiError(0, 'The backend is unreachable. Is it running (npm run dev)?')
+    response = await fetch(path, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'TimeoutError') {
+      throw new ApiError(0, 'The server didn’t answer within 60 seconds. Try Run again.')
+    }
+    throw new ApiError(0, SERVER_DOWN)
   }
   const body: unknown = await response.json().catch(() => null)
   if (!response.ok) {
+    // The dev proxy answers 5xx without a JSON body when the backend isn't running.
+    if (body === null && response.status >= 500) throw new ApiError(response.status, SERVER_DOWN)
     throw toApiError(response.status, body)
   }
   return body as T
