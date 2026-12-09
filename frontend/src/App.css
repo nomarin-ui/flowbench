@@ -1,0 +1,696 @@
+/* Layout: top bar, tool palette on the left, canvas + results in the middle,
+   config panel on the right (step 9). */
+.app {
+  display: grid;
+  grid-template-columns: 180px 1fr auto;
+  grid-template-rows: 48px 1fr;
+  height: 100vh;
+}
+
+.topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font-weight: 700;
+  margin-right: 8px;
+}
+
+.name-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+}
+
+.name-field input {
+  width: 220px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.name-field input[aria-invalid='true'] {
+  border-color: var(--error);
+}
+
+.notice {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------------------------------------------------------------- palette */
+
+.palette {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 8px;
+  overflow-y: auto;
+}
+
+.palette h2 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin: 12px 4px 6px;
+}
+
+.palette-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 4px;
+  text-align: left;
+  cursor: grab;
+}
+
+/* ---------------------------------------------------------------- workspace */
+
+.workspace {
+  display: grid;
+  /* The data area keeps about 45% of the height (at least 220px), also at 1366×768. */
+  grid-template-rows: minmax(0, 1fr) minmax(220px, 45%);
+  min-width: 0;
+  min-height: 0;
+}
+
+.canvas-area {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- getting started */
+
+.getting-started {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 4px 12px;
+  background: #eef4fb;
+  border-bottom: 1px solid #c9dbef;
+  font-size: 12px;
+}
+
+.getting-started button {
+  padding: 2px 8px;
+}
+
+.getting-started ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.getting-started li::marker {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.getting-started .close {
+  margin-left: auto;
+}
+
+.topbar .help {
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-weight: 700;
+}
+
+.canvas-hint {
+  position: absolute;
+  inset: 40% 0 auto;
+  text-align: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- step nodes */
+
+.step-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: white;
+  font-weight: 700;
+  background: var(--group, var(--muted));
+}
+
+.step-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 150px;
+  padding: 8px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--group);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+
+.group-in-out {
+  --group: var(--g-in);
+}
+.group-prepare {
+  --group: var(--g-prepare);
+}
+.group-combine {
+  --group: var(--g-combine);
+}
+.group-transform {
+  --group: var(--g-transform);
+}
+
+.step-node.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.step-node.status-error {
+  border-color: var(--error);
+}
+
+.step-node.status-blocked {
+  opacity: 0.7;
+}
+
+.step-tool {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.step-name {
+  font-weight: 600;
+}
+
+.step-badge {
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--error);
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.step-node .react-flow__handle {
+  width: 12px;
+  height: 12px;
+  background: var(--panel);
+  border: 2px solid var(--group);
+}
+
+.handle-label {
+  position: absolute;
+  top: -3px;
+  font-size: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.handle-label.left {
+  right: 14px;
+}
+
+.handle-label.right {
+  left: 14px;
+}
+
+/* ---------------------------------------------------------------- results */
+
+.results {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  padding: 8px 12px;
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.results-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.port-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.port-tabs button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.issues {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--error);
+}
+
+/* ---------------------------------------------------------------- config panel */
+
+.config {
+  width: 360px;
+  box-sizing: border-box;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.config-empty {
+  justify-content: center;
+  text-align: center;
+}
+
+.config-empty .hint {
+  font-size: 14px;
+}
+
+.config-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.config-name,
+.config-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.config-name > span,
+.config-section h3,
+.choice legend {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin: 0;
+}
+
+.config input:not([type='checkbox'], [type='radio']),
+.config select,
+.config textarea {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 6px;
+  min-width: 0;
+}
+
+.config textarea {
+  font-family: ui-monospace, monospace;
+  resize: vertical;
+}
+
+.config [aria-invalid='true'] {
+  border-color: var(--error);
+}
+
+.config-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.config-row > select,
+.config-row > input,
+.config-row > .commit-input {
+  flex: 1 1 80px;
+}
+
+/* Calculation rows read as one line: [output name] = [function] of [column]. */
+.measure-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.measure-row > select,
+.measure-row input {
+  width: 100%;
+  font-size: 12px;
+}
+
+.measure-row .row-buttons button {
+  padding: 1px 4px;
+  font-size: 11px;
+}
+
+.measure-row > .field-issues {
+  grid-column: 1 / -1;
+}
+
+.measure-captions {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: -2px;
+}
+
+.config-row .field-issues {
+  flex-basis: 100%;
+}
+
+.commit-input {
+  display: flex;
+  flex-direction: column;
+}
+
+.field-error,
+.field-issues {
+  color: var(--error);
+  font-size: 12px;
+}
+
+.field-issues {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.equals {
+  color: var(--muted);
+}
+
+.row-buttons {
+  display: flex;
+  gap: 2px;
+}
+
+.row-buttons button {
+  padding: 2px 6px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chips > * {
+  font-size: 12px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.select-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+}
+
+.select-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.select-table td {
+  padding: 2px 4px 2px 0;
+}
+
+.select-table input:not([type='checkbox']),
+.select-table select {
+  width: 100%;
+}
+
+.select-table tr.dropped td:nth-child(2) {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.choice {
+  border: 0;
+  padding: 0;
+  margin: 4px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.choice legend {
+  margin-bottom: 4px;
+}
+
+.button.upload {
+  align-self: flex-start;
+  cursor: pointer;
+}
+
+.ref {
+  flex: 1;
+}
+
+.config-footer {
+  margin-top: auto;
+}
+
+button.danger {
+  color: var(--error);
+}
+
+/* ---------------------------------------------------------------- data grid */
+
+.sql-toggle {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  color: var(--accent);
+}
+
+/* Opens below the header, inside the data area, pushing the grid down. */
+.sql-box {
+  position: relative;
+  flex: 0 1 auto;
+  max-height: 40%;
+  min-height: 48px;
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.sql-box pre {
+  flex: 1;
+  margin: 0;
+  padding: 8px 72px 8px 12px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.sql-box .copy {
+  position: absolute;
+  top: 6px;
+  right: 18px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.grid-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  font-weight: normal;
+}
+
+.grid th,
+.grid td {
+  padding: 3px 10px;
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid tbody tr:nth-child(even) td {
+  background: #fafbfc;
+}
+
+.grid .rownum {
+  color: var(--muted);
+  text-align: right;
+}
+
+.col-head {
+  display: flex;
+  flex-direction: column;
+  min-width: 90px;
+}
+
+.col-name {
+  font-weight: 600;
+}
+
+.col-type,
+.col-profile {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.col-empty {
+  color: var(--warning);
+}
+
+.col-range {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-num {
+  display: block;
+  text-align: right;
+}
+
+.cell-null {
+  color: var(--blocked);
+  font-style: italic;
+}
+
+.grid-empty {
+  padding: 8px;
+}
+
+/* ---------------------------------------------------------------- data area states */
+
+.results-message {
+  margin: auto;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.results-error {
+  border: 1px solid #f1c4c4;
+  background: #fdf2f2;
+  color: var(--error);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.results-error p,
+.results-error ul {
+  margin: 0;
+}
+
+.results-error ul {
+  padding-left: 18px;
+  margin-top: 4px;
+}
+
+.results-data {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.results-data.stale .grid-scroll {
+  opacity: 0.4;
+}
+
+.spinner-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: auto;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.spinner-box.overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+button.link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  font-weight: 600;
+}

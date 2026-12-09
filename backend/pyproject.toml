@@ -4,8 +4,12 @@ version = "0.1.0"
 description = "Flowbench API and workflow engine"
 requires-python = ">=3.13"
 dependencies = [
+    "duckdb>=2.0.1",
+    "faker>=40.69.0",
     "fastapi>=0.166.0",
+    "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
+    "sqlglot>=30.39.0",
     "uvicorn>=0.56.0",
 ]
 

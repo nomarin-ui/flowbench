@@ -80,17 +80,23 @@ Workflows are small, readable files that diff cleanly in Git and hold no credent
 
 ```yaml
 name: revenue-by-region
-version: 3
+version: 1                       # file format version; revisions come from Git
 connection: databricks-sandbox   # name only, secret lives in Key Vault
 steps:
+  lines:     { tool: input,  table: demo.sales.order_lines }
   orders:    { tool: input,  table: demo.sales.orders }
   customers: { tool: input,  table: demo.sales.customers }
-  joined:    { tool: join,   left: orders, right: customers, on: [customer_id] }
+  with_order: { tool: join,  left: lines, right: orders, keys: [order_id] }
+  joined:    { tool: join,   left: with_order, right: customers, keys: [customer_id] }
   revenue:   { tool: formula, input: joined, set: { revenue: "quantity * unit_price * (1 - discount)" } }
-  this_year: { tool: filter, input: revenue, where: "order_date >= '2026-01-01'" }
-  by_region: { tool: summarize, input: this_year, group_by: [region], measures: { revenue: sum } }
+  this_year: { tool: filter, input: revenue, where: "order_date >= DATE '2026-01-01'" }
+  by_region: { tool: summarize, input: this_year, group_by: [region], measures: { revenue: { sum: revenue } } }
   board:     { tool: dashboard, inputs: [this_year, by_region] }
 ```
+
+Steps with more than one output are referenced as `step.port`, for example `this_year.false` or
+`joined.left_unmatched`; a plain step name means the default output. The full schema is in
+[workflow-format.md](workflow-format.md).
 
 ## Tool set for the first version
 
@@ -98,7 +104,7 @@ steps:
 | --- | --- |
 | In / out | Input (Databricks table, CSV, Excel), Output (Delta table, CSV, Excel), Browse |
 | Preparation | Select (rename, retype, drop), Filter (with true/false outputs), Formula, Sort, Sample, Unique, Data Cleansing |
-| Join | Join (left / inner / right outputs, like Alteryx's L, J, R), Union |
+| Join | Join (outputs `inner`, `left_unmatched`, `right_unmatched`, comparable to Alteryx's J, L, R), Union |
 | Transform | Summarize, Cross Tab, Transpose |
 | Output | Dashboard |
 

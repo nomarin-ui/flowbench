@@ -32,7 +32,7 @@ components, workflow file format, tool set, demo data plan and the phased roadma
 | --- | --- | --- |
 | Package manager | uv (`backend/pyproject.toml`, `backend/uv.lock`) | npm (`package-lock.json`) |
 | Runtime libraries | FastAPI, uvicorn, PyYAML | React (Vite react-ts template: Vite ^8.4, TypeScript ~7.0) |
-| Tests | pytest + httpx2 (for FastAPI's `TestClient`) | Vitest + @testing-library/react (+ its peer @testing-library/dom) + jsdom |
+| Tests | pytest + httpx2 (for FastAPI's `TestClient`) | Vitest + @testing-library/react (+ its peer @testing-library/dom) + jsdom; end to end: @playwright/test in the installed Edge (`npm run e2e`) |
 | Lint | Ruff (`ruff check`) | oxlint (run with `--deny-warnings`) |
 | Format | Ruff (`ruff format`) | Prettier |
 | Type checker | none for now (revisit later) | `tsc -b` runs as part of `npm run build` |
@@ -72,6 +72,9 @@ Working rules:
 - If something fails or is unclear in the architecture doc, stop and ask; don't invent
   requirements.
 - Keep it simple. Prefer fewer files and fewer dependencies. This is a small team project.
+- After every UI change: run `npm run e2e` **and look at the screenshots yourself**
+  (`frontend/e2e-results/screenshots/`) before saying something works. Unit tests in jsdom
+  don't show layout problems.
 - Never copy Alteryx names, icons or branding. We recreate functionality only.
 
 ## Decisions log
@@ -92,14 +95,97 @@ Agreed with the project owner; change only after asking.
 | D10 | 2026-12-09 | **Git:** one branch per phase (e.g. `phase-0-setup`) with a commit per step on that branch. The project owner reviews and merges to `main`. **Never merge without explicit OK.** |
 | D11 | 2026-12-09 | Use **npm** (pnpm is not installed). Do not install new global tools without asking. |
 | D12 | 2026-12-09 | Tooling and one-command startup approved as listed under *Tooling*. `npm run dev` uses `concurrently`. **Commit all lockfiles** (`backend/uv.lock`, `frontend/package-lock.json`, root `package-lock.json`). |
-| D13 | 2026-12-09 | **PyYAML** is approved for Phase 1. Always load workflow files with **`yaml.safe_load`, never `yaml.load`**. |
+| D13 | 2026-12-09 | **PyYAML** is approved for Phase 1. Load YAML with **SafeLoader-based loaders only** (`yaml.safe_load`, or `yaml.load(..., Loader=<subclass of SafeLoader>)`). Never the default or full loader. *(Amended by D21.)* |
 | D14 | 2026-12-09 | **No type checker** for Python for now; revisit later. |
 | D15 | 2026-12-09 | Frontend linter is **oxlint** (the Vite template default), not ESLint. We can move to ESLint later if we need a plugin oxlint doesn't support. |
 | D16 | 2026-12-09 | Backend test client uses **httpx2** instead of httpx, because Starlette deprecated httpx in `TestClient`. pytest must run without that deprecation warning. |
+| D17 | 2026-12-09 | **Workflow format v1** as written in [docs/workflow-format.md](docs/workflow-format.md). `version` is the **file format version**; revisions come from Git. Canvas positions live in an optional `layout:` block in the same file. Join keys are in the field **`keys`** (not `on`, which YAML 1.1 reads as a boolean). *(Amended 2026-12-09: `on` → `keys`.)* |
+| D18 | 2026-12-09 | **Join**: keys in `keys: [col]` or `keys: [{left: a, right: b}]`. Ports are `inner` (default), `left_unmatched`, `right_unmatched`. Same-name join keys appear once; other clashing right-side columns get `_right`, then `_right_2`, `_right_3`, … |
+| D19 | 2026-12-09 | **Summarize measures** use only the long form: `output_name: { function: column }`. Functions: sum, avg, min, max, count, count_distinct. |
+| D20 | 2026-12-09 | **Column types per step** are worked out statically with SQLGlot (no target round trip). Unknown types show as `unknown`; real types come back with the run preview. |
+| D21 | 2026-12-09 | Duplicate keys in workflow YAML are **rejected**, using a SafeLoader subclass. |
+| D22 | 2026-12-09 | Expressions may only call functions on an **allowlist** (about 40 common text, number, date, condition and null functions), extended on request. |
+| D23 | 2026-12-09 | **CSV uploads** are imported into `data/uploads.duckdb` at upload time and used as `uploads.main.<table>`. The file goes in the raw request body with the file name as a parameter (no multipart dependency). Max **100 MB**. The file name is turned into a safe table name `[a-z][a-z0-9_]*`. An existing name is **rejected with a clear error**, never silently overwritten. |
+| D24 | 2026-12-09 | The **DuckDB target** opens a fresh in-memory connection per run, attaches the demo and uploads databases **read-only**, turns off external (file) access, locks the configuration, and enforces a 30 s query limit. Interface in `backend/app/targets/base.py`. |
+| D25 | 2026-12-09 | **`POST /api/run`** accepts an optional `steps` list (`step` or `step.port`). If it's left out, every step runs. The per-step result shape is the same either way. |
+| D26 | 2026-12-09 | Phase 1 dependencies approved: backend `faker`, `duckdb`, `sqlglot`, `pydantic` (explicit); frontend `@xyflow/react`, `@tanstack/react-table`, `@tanstack/react-virtual`. Frontend state is plain React (no state library), styling is plain CSS (no UI kit). |
+| D27 | 2026-12-09 | **YAML quoting:** the writer double-quotes any text a YAML 1.1 or 1.2 parser could read as a boolean, null, number or date, or that starts with a special character or space. The loader **rejects** such values unquoted wherever text is expected, with a "write it as \"...\"" message; never converts silently. Anchors/aliases are rejected. Plain `yaml.safe_load` must read our files the same as our loader (tested). |
+| D28 | 2026-12-09 | Workflows with **broken steps can be loaded and saved, but not run**. Steps downstream of a broken step are "blocked", not errors. |
+| D29 | 2026-12-09 | **Expressions are always DuckDB-flavoured SQL**, whatever the target; the compiler writes them out in the target's dialect, so workflows stay portable. Column names match case-insensitively and are rewritten to exact, quoted names. The function allowlist is a set of SQLGlot node types in `backend/app/engine/expressions.py`; every allowed function has a test that it parses and runs in DuckDB. |
+| D30 | 2026-12-09 | **Select casts use TRY_CAST** (values that can't be converted become NULL, the run doesn't fail); `decimal` = DECIMAL(38, 9). Column names are matched case-insensitively everywhere and must be unique ignoring case within a step's output. *(Implementation choice in step 5; owner may revisit.)* |
+| D31 | 2026-12-09 | **Summarize output is sorted** by its group columns (empty last) so previews are stable. **API:** request bodies use the workflow JSON shape; request-shape errors are HTTP 422 with `{detail: {issues: [...]}}`; `/api/validate` and `/api/run` return the same `PlanOut` shape (`result` only filled by run). Decimals are sent as JSON numbers, dates as ISO text. Paths come from `FLOWBENCH_DATA_DIR` / `FLOWBENCH_WORKFLOWS_DIR` (defaults `data/`, `workflows/`). |
+| D32 | 2026-12-09 | **Partial runs:** `/api/run` with `steps` runs each requested output whose own upstream chain is ok, even if other steps are broken; without `steps` the whole workflow must be ok (amends D28). |
+| D33 | 2026-12-09 | **Canvas Run = run the selected step's output on demand.** Results are cached in the browser, keyed on that step's own upstream chain (its config plus everything feeding it), so editing a downstream step keeps upstream previews. |
+| D34 | 2026-12-09 | **Select casts keep TRY_CAST, with a warning:** values non-empty before and empty after a cast are counted and returned as a warning in the run result (`warnings`, next to `error`), e.g. "312 values in `amount` couldn't be converted to decimal and are now empty". Tools can add such checks via `warning_checks()`. |
+| D35 | 2026-12-09 | **The data area explains itself:** selecting a step shows its data (cached or run at once); after an edit the selected step refreshes by itself about 1 s later (once validation is up to date); Run refreshes on demand. Loading shows a spinner; problems, blocked steps and failed runs are explained in plain words in the data area; Run's tooltip says what it does or why it is unavailable (`aria-disabled`, so the tooltip shows). Amends D33 (on demand only). |
+| D36 | 2026-12-09 | **Canvas:** always light (also in system dark mode); opening a workflow fits all steps on screen; the selected step is kept in view when the settings panel narrows the canvas. A dismissible **Getting started** hint (remembered in `localStorage`, back via **?**). SQL opens in a box below its toggle inside the data area (max ~40%, scrolls, Copy button). |
+| D37 | 2026-12-09 | **End-to-end tests:** `@playwright/test` in the installed Microsoft Edge (`channel: 'msedge'`, no browser download), `npm run e2e`, at 1366×657 (a 1366×768 screen minus browser bars), one test in dark mode. Own servers on ports 8099/5199 with small demo data and a copy of `workflows/` (Vite runs with `--bypass-lock` so it can run next to `npm run dev`). Screenshots in `frontend/e2e-results/` (gitignored). |
+| D38 | 2026-12-09 | **Settings panel always visible** at a fixed width (360 px); with nothing selected it says "Select a step to see its settings." so the canvas width never changes. Fit on open stays; the canvas re-fits on resize until the user pans, zooms or drags. Min zoom 0.2. Summarize rows read as one line: `[output name] = [function] of [column]` with captions. |
+| D39 | 2026-12-09 | **Strict dev ports:** web 5173, API 8000. `scripts/check-ports.mjs` fails with "Port N is in use … Run `npm run stop` first." **`npm run stop`** (`scripts/stop.mjs`) stops only Flowbench processes (command line contains the repo path) on 5173/5174/8000 and orphaned uvicorn reload workers. The backend worker exits when its parent dies (`exit_with_parent` in `app/main.py`). |
+
+## Phase 1 plan (approved 2026-12-09)
+
+Branch `phase-1-local-core`, one commit per step:
+
+1. Demo data generator → `data/demo.duckdb` (catalog `demo`, schema `sales`)
+2. Execution target interface + DuckDB target
+3. Workflow model, YAML load/save, graph checks
+4. Expression validator (D3, D22)
+5. Tools part 1: Input, Select, Filter, Formula, Sort + planner + compiler
+6. Tools part 2: Join, Union, Summarize
+7. API (tables, uploads, validate, run, workflows). **Checkpoint: stop, give the owner a summary
+   and example requests for the `/docs` page, and wait before starting the frontend.**
+8. Canvas (palette, drag/drop, connect, open/save/run)
+9. Config panels
+10. Preview grid + demo workflow `workflows/revenue-by-region.yaml`
+
+Out of scope: Output, Sample, Unique, Data Cleansing and other later tools; Excel; dashboards;
+Alteryx-style syntax; one-sentence step descriptions (only row counts for now); run history
+and caching; undo; anything Databricks.
+
+## Notes and gotchas
+
+- **DuckDB 2.0:** relations (`con.sql(...)`) no longer have `fetchone()`/`fetchall()` caching;
+  use `con.execute(sql).fetchone()` for one-off results.
+- **Demo data** lives in `data/demo.duckdb` (gitignored); regenerate with `npm run demo-data`.
+  Generator: `backend/app/demo_data.py`. Keys are named `<entity>_id` in every table.
+- **React Flow v13** (`@xyflow/react`): `onNodesChange` gets a `NodeChangeset` (use
+  `changes.applyTo(nodes)`, iterate it for the individual changes); there is no
+  `applyNodeChanges`. Keep the React Flow attribution visible.
+- **TanStack Table v9** (not v8): `useTable` + `tableFeatures({})` + `createColumnHelper<typeof
+  features, Row>()`, render with `table.FlexRender`. The package ships API notes in
+  `node_modules/@tanstack/react-table/skills/`. The virtualizer reads the scroll box's
+  `clientHeight`; jsdom tests must set it (see `DataGrid.test.tsx`).
+- **Frontend state:** the `Workflow` object (same JSON shape as the API) is the single source
+  of truth; canvas nodes/edges are rebuilt from it (`canvasGraph.ts`). All edits are pure
+  functions in `workflow.ts` that return a new workflow. oxlint forbids `setState` in effects
+  and non-component exports from `.tsx` files (fast refresh), so helpers live in `.ts` files.
+- **Windows + uvicorn `--reload`:** the port belongs to the reloader process; the worker is a
+  plain `python.exe … spawn_main(parent_pid=N)` without the repo path in its command line.
+  Killing only the reloader used to leave the worker running and still answering; a second
+  uvicorn can also bind the same port on Windows. Hence `exit_with_parent` and `npm run stop`.
+  Never stop processes you didn't start (the owner often runs their own `npm run dev`).
+- **Vitest "failed to find the runner / current suite" (every test file fails):** caused by a
+  lower-case drive letter. Started from a folder spelled `c:\...`, npm loads the Vitest CLI from
+  `file:///c:/...` while the workers load `file:///C:/...`; Node sees two modules. Fixed by
+  `frontend/vitest.mjs`, which `npm test` uses to start Vitest via the `C:` spelling. Plain
+  `npx vitest` from a `c:\` folder still fails: use `npm test` (`-- <file>` for one file).
+
+## Known limitations (revisit before Phase 3)
+
+- **Auto-refresh after edits (D35)** runs a query about 1 s after every valid edit of the
+  selected step. On Databricks every refresh costs warehouse time: revisit (e.g. refresh only
+  on Run, or a longer delay) before Phase 3.
+
+- **Decimals are sent to the browser as JSON numbers** (D31): large or very precise decimals
+  lose precision in the browser (beyond about 15 significant digits). Consider sending them
+  as text, or text plus number, before company data arrives in Phase 3.
+- **Profile uses exact distinct counts**; on Databricks, approximate counts may be needed for
+  cost and speed.
 
 ## Scope
 
-- Current phase: **Phase 0 (project setup)**, on branch `phase-0-setup`.
+- Current phase: **Phase 1 (local core)**, on branch `phase-1-local-core`.
 - Do **not** start Phase 3 (Databricks, Entra ID) or anything later until explicitly told.
 
 ## Folder layout
@@ -111,14 +197,28 @@ flowbench/
 ├── backend/
 │   ├── pyproject.toml    # deps + ruff + pytest config (uv)
 │   ├── uv.lock
-│   ├── app/main.py       # FastAPI app; GET /api/health
+│   ├── app/
+│   │   ├── main.py       # create_app(settings); routes in api/routes.py, shapes in api/schemas.py
+│   │   ├── settings.py   # paths and limits (env overrides)
+│   │   ├── uploads.py    # CSV → uploads.main.<table>
+│   │   ├── demo_data.py  # seeded demo data generator (npm run demo-data)
+│   │   ├── engine/       # workflow.py (format, YAML), graph.py (checks, order),
+│   │   │                 # expressions.py, columns.py, planner.py, compiler.py,
+│   │   │                 # runner.py (preview + profile), tools/ (one module per tool)
+│   │   └── targets/      # execution targets: base.py (interface), duckdb_target.py
 │   └── tests/
 ├── frontend/             # Vite React-TS app
 │   ├── package.json, vite.config.ts (dev proxy + Vitest config), tsconfig*.json
+│   ├── playwright.config.ts, e2e/ (end-to-end tests, npm run e2e; results in e2e-results/)
+│   ├── vitest.mjs        # starts Vitest for npm test (Windows drive-letter fix)
 │   ├── .oxlintrc.json, .prettierrc.json
-│   └── src/              # App.tsx, tests next to components as *.test.tsx
+│   └── src/              # App.tsx (top bar, state), Canvas.tsx, StepNode.tsx, Palette.tsx,
+│                         # ResultPanel.tsx (data area), GettingStarted.tsx, status.ts (can it run?), ConfigPanel.tsx + ToolForms.tsx (settings);
+│                         # DataGrid.tsx (preview grid, TanStack Table v9 + Virtual);
+│                         # api.ts (typed client), workflow.ts (edits), config.ts (form helpers),
+│                         # canvasGraph.ts, usePreviews.ts (D33 cache); tests as *.test.ts(x)
 ├── docs/architecture.md
-├── scripts/              # helper scripts (demo data generator in Phase 1)
+├── scripts/              # check-ports.mjs (strict dev ports), stop.mjs (npm run stop)
 ├── workflows/            # workflow YAML files (Phase 1, D6)
 └── data/                 # generated local data, e.g. the DuckDB file (gitignored)
 ```
@@ -133,8 +233,11 @@ Run from the repo root. Requires Node 24+ and uv; nothing is installed globally.
 | Task | Command |
 | --- | --- |
 | Install everything | `npm run setup` |
+| Generate demo data (`data/demo.duckdb`) | `npm run demo-data` |
 | Run both (API :8000, web :5173) | `npm run dev` |
 | Run one side | `npm run dev:api` / `npm run dev:web` |
+| Stop leftover dev servers | `npm run stop` |
+| End-to-end tests (Edge) | `npm run e2e` |
 | Test both | `npm test` (`npm run test:api` / `npm run test:web`) |
 | Lint both | `npm run lint` (`npm run lint:api` / `npm run lint:web`) |
 | Auto-format both | `npm run format` |

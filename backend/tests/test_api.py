@@ -1,0 +1,359 @@
+"""API tests, against a temporary data folder with small generated demo data."""
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.routes import EXAMPLE_WORKFLOW
+from app.demo_data import generate, write_duckdb
+from app.engine.workflow import load_workflow_file
+from app.main import create_app
+from app.settings import Settings
+
+
+@pytest.fixture(scope="module")
+def demo_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("demo") / "demo.duckdb"
+    write_duckdb(generate(seed=42, scale=0.02), path)
+    return path
+
+
+@pytest.fixture
+def settings(tmp_path: Path, demo_db: Path) -> Settings:
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "demo.duckdb").write_bytes(demo_db.read_bytes())
+    return Settings(data_dir=data, workflows_dir=tmp_path / "workflows", preview_rows=5,
+                    max_upload_bytes=10_000)  # fmt: skip
+
+
+@pytest.fixture
+def client(settings: Settings) -> TestClient:
+    return TestClient(create_app(settings))
+
+
+def example() -> dict[str, Any]:
+    return copy.deepcopy(EXAMPLE_WORKFLOW)
+
+
+def upload(client: TestClient, filename: str, body: bytes):
+    return client.post("/api/uploads", params={"filename": filename}, content=body,
+                       headers={"content-type": "text/csv"})  # fmt: skip
+
+
+# ---------------------------------------------------------------- tables
+
+
+def test_tables_lists_demo_tables_with_columns(client: TestClient) -> None:
+    tables = {t["name"]: t for t in client.get("/api/tables").json()}
+    assert "demo.sales.orders" in tables
+    assert tables["demo.sales.orders"]["columns"][3] == {"name": "order_date", "type": "date"}
+
+
+# ---------------------------------------------------------------- uploads
+
+CSV = b"Store Name,Target 2026,Opened\nNorth Mall,1500.5,2024-03-01\nWeb,900,2025-01-15\n"
+
+
+def test_upload_creates_a_table_usable_in_a_workflow(client: TestClient) -> None:
+    response = upload(client, "Sales Targets (2026).csv", CSV)
+    assert response.status_code == 201, response.text
+    table = response.json()
+    assert table == {"name": "uploads.main.sales_targets_2026", "columns": [
+        {"name": "Store Name", "type": "string"},
+        {"name": "Target 2026", "type": "double"},
+        {"name": "Opened", "type": "date"},
+    ]}  # fmt: skip
+    assert table["name"] in {t["name"] for t in client.get("/api/tables").json()}
+
+    workflow = {"name": "t", "version": 1, "connection": "local", "steps": {
+        "u": {"tool": "input", "table": table["name"]},
+        "f": {"tool": "filter", "input": "u", "where": '"target 2026" > 1000'},
+    }}  # fmt: skip
+    result = client.post("/api/run", json={"workflow": workflow}).json()
+    assert result["ok"], result["issues"]
+    assert result["steps"]["f"]["outputs"]["true"]["result"]["rows"] == [
+        ["North Mall", 1500.5, "2024-03-01"]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("filename", "table"),
+    [("sales.csv", "sales"), ("SALES.CSV", "sales"), ("2026 data.csv", "t_2026_data"),
+     ("my-file.v2.csv", "my_file_v2"), ("C:\\Users\\x\\Q1 report.csv", "q1_report"),
+     ("café menu.csv", "caf_menu")],
+)  # fmt: skip
+def test_upload_makes_safe_table_names(client: TestClient, filename: str, table: str) -> None:
+    response = upload(client, filename, CSV)
+    assert response.status_code == 201, response.text
+    assert response.json()["name"] == f"uploads.main.{table}"
+
+
+@pytest.mark.parametrize("filename", ["....csv", "€€€.csv", ".csv", "___"])
+def test_upload_rejects_names_without_letters_or_digits(client: TestClient, filename: str) -> None:
+    response = upload(client, filename, CSV)
+    assert response.status_code == 400
+    assert "can't make a table name" in response.json()["detail"]
+
+
+def test_upload_never_overwrites_an_existing_table(client: TestClient) -> None:
+    assert upload(client, "sales.csv", CSV).status_code == 201
+    response = upload(client, "Sales.csv", b"other,columns\n1,2\n")
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "a table named uploads.main.sales already exists: rename the file and upload it again"
+    )
+    tables = {t["name"]: t for t in client.get("/api/tables").json()}
+    assert tables["uploads.main.sales"]["columns"][0]["name"] == "Store Name"
+
+
+def test_upload_rejects_files_over_the_limit(client: TestClient, settings: Settings) -> None:
+    big = CSV + b"x,1,2024-01-01\n" * 1000  # > 10,000 bytes (the test limit)
+    response = upload(client, "big.csv", big)
+    assert response.status_code == 413
+    assert "larger than" in response.json()["detail"]
+    assert not any(t["name"].endswith(".big") for t in client.get("/api/tables").json())
+    assert list(settings.data_dir.glob("tmp*")) == []  # temporary file cleaned up
+
+
+def test_upload_rejects_empty_and_unreadable_files(client: TestClient) -> None:
+    assert upload(client, "empty.csv", b"").status_code == 400
+    response = upload(client, "bad.csv", b"\x00\x01\x02\xff\xfe" * 50)
+    assert response.status_code in (201, 400)  # DuckDB is lenient; it must not crash
+
+
+def test_default_upload_limit_is_100_mb() -> None:
+    assert Settings(Path("d"), Path("w")).max_upload_bytes == 100 * 1024 * 1024
+
+
+# ---------------------------------------------------------------- validate
+
+
+def test_validate_example(client: TestClient) -> None:
+    body = client.post("/api/validate", json=example()).json()
+    assert body["ok"] and body["issues"] == []
+    by_region = body["steps"]["by_region"]
+    assert by_region["status"] == "ok"
+    assert by_region["outputs"]["out"]["columns"] == [
+        {"name": "region", "type": "string"},
+        {"name": "revenue", "type": "decimal"},
+        {"name": "orders", "type": "integer"},
+    ]
+    assert by_region["outputs"]["out"]["result"] is None
+    assert set(body["steps"]["with_order"]["outputs"]) == {
+        "inner",
+        "left_unmatched",
+        "right_unmatched",
+    }
+
+
+def test_validate_reports_step_issues_and_blocked_steps(client: TestClient) -> None:
+    workflow = example()
+    workflow["steps"]["this_year"]["where"] = "order_dat >= DATE '2026-01-01'"
+    body = client.post("/api/validate", json=workflow).json()
+    assert not body["ok"]
+    step = body["steps"]["this_year"]
+    assert step["status"] == "error"
+    message = "unknown column 'order_dat' (did you mean 'order_date'?)"
+    assert step["issues"] == [{"step": "this_year", "field": "where", "message": message}]
+    assert body["steps"]["by_region"]["status"] == "blocked"
+    assert body["steps"]["revenue"]["status"] == "ok"
+
+
+def test_validate_unknown_connection(client: TestClient) -> None:
+    workflow = example() | {"connection": "databricks-sandbox"}
+    body = client.post("/api/validate", json=workflow).json()
+    assert not body["ok"]
+    assert (
+        "unknown connection 'databricks-sandbox' (available: local)" in body["issues"][0]["message"]
+    )
+
+
+def test_validate_rejects_a_broken_workflow_shape(client: TestClient) -> None:
+    response = client.post("/api/validate", json={"name": "Bad Name", "version": 1})
+    assert response.status_code == 422
+    messages = [i["message"] for i in response.json()["detail"]["issues"]]
+    assert any("'connection' is required" in m for m in messages)
+
+
+# ---------------------------------------------------------------- run
+
+
+def test_run_everything(client: TestClient) -> None:
+    body = client.post("/api/run", json={"workflow": example()}).json()
+    assert body["ok"], body["issues"]
+    for name, step in body["steps"].items():
+        for port, output in step["outputs"].items():
+            assert output["result"] is not None, (name, port)
+            assert output["result"]["error"] is None
+    ranked = body["steps"]["ranked"]["outputs"]["out"]["result"]
+    assert ranked["row_count"] == 6  # 5 regions + customers without a region
+    assert len(ranked["rows"]) == 5 and ranked["truncated"]  # preview limit is 5 in tests
+    revenues = [row[1] for row in ranked["rows"]]
+    assert revenues == sorted(revenues, reverse=True)
+    assert "WITH" in ranked["sql"]
+
+
+def test_run_limits_rows_and_profiles_every_column(client: TestClient) -> None:
+    body = client.post("/api/run", json={"workflow": example(), "steps": ["customers"]}).json()
+    result = body["steps"]["customers"]["outputs"]["out"]["result"]
+    assert len(result["rows"]) == 5 and result["truncated"]  # preview limit is 5 in tests
+    assert result["row_count"] > 5
+    profile = {p["column"]: p for p in result["profile"]}
+    assert list(profile) == ["customer_id", "name", "email", "segment", "region", "signup_date"]
+    assert profile["region"]["empty"] > 0  # deliberate data-quality problem
+    assert profile["email"]["distinct"] < result["row_count"]  # duplicate customers
+    assert profile["customer_id"]["min"] == 1
+    assert profile["signup_date"]["min"] < profile["signup_date"]["max"]
+    assert result["columns"][5] == {"name": "signup_date", "type": "date"}
+
+
+def test_run_selected_steps_keeps_the_same_shape(client: TestClient) -> None:
+    everything = client.post("/api/run", json={"workflow": example()}).json()
+    some = client.post(
+        "/api/run", json={"workflow": example(), "steps": ["by_region", "this_year.false"]}
+    ).json()
+    assert some.keys() == everything.keys()
+    assert some["steps"].keys() == everything["steps"].keys()
+    ran = {(n, p) for n, s in some["steps"].items() for p, o in s["outputs"].items()
+           if o["result"] is not None}  # fmt: skip
+    assert ran == {("by_region", "out"), ("this_year", "false")}
+    assert (
+        some["steps"]["by_region"]["outputs"]["out"]["result"]
+        == everything["steps"]["by_region"]["outputs"]["out"]["result"]
+    )
+
+
+@pytest.mark.parametrize("ref", ["nope", "this_year.maybe", "orders.false"])
+def test_run_rejects_unknown_outputs(client: TestClient, ref: str) -> None:
+    response = client.post("/api/run", json={"workflow": example(), "steps": [ref]})
+    assert response.status_code == 422
+
+
+def test_run_refuses_a_workflow_with_problems(client: TestClient) -> None:
+    workflow = example()
+    workflow["steps"]["broken"] = {"tool": "filter", "input": "orders"}
+    body = client.post("/api/run", json={"workflow": workflow}).json()
+    assert not body["ok"]
+    assert body["issues"][0]["message"] == "fix the problems in the workflow before running it"
+    assert all(o["result"] is None for s in body["steps"].values() for o in s["outputs"].values())
+
+
+def test_partial_run_previews_steps_whose_own_chain_is_fine(client: TestClient) -> None:
+    workflow = example()
+    workflow["steps"]["broken"] = {"tool": "filter", "input": "orders"}  # unrelated, half done
+    workflow["steps"]["after_broken"] = {"tool": "sort", "input": "broken", "by": {"x": "asc"}}
+    body = client.post(
+        "/api/run", json={"workflow": workflow, "steps": ["ranked", "broken", "after_broken"]}
+    ).json()
+    assert not body["ok"]  # the workflow as a whole still has a problem
+    assert body["steps"]["ranked"]["outputs"]["out"]["result"]["row_count"] == 6
+    assert body["steps"]["broken"]["status"] == "error"
+    assert body["steps"]["after_broken"]["status"] == "blocked"
+    assert body["steps"]["broken"]["outputs"] == {}  # no columns: it couldn't be planned
+    assert not any("fix the problems" in i["message"] for i in body["issues"])
+
+
+def test_partial_run_reports_outputs_that_cannot_run(client: TestClient) -> None:
+    workflow = example()
+    workflow["steps"]["this_year"]["where"] = "nope > 1"
+    body = client.post("/api/run", json={"workflow": workflow, "steps": ["ranked", "revenue"]})
+    steps = body.json()["steps"]
+    assert steps["revenue"]["outputs"]["out"]["result"]["error"] is None
+    assert steps["ranked"]["status"] == "blocked"
+    assert steps["ranked"]["outputs"] == {}
+
+
+def test_run_returns_cast_warnings(client: TestClient) -> None:
+    assert upload(client, "amounts.csv", b"id,amount\n1,12.5\n2,abc\n3,\n4,7\n").status_code == 201
+    workflow = {"name": "t", "version": 1, "connection": "local", "steps": {
+        "a": {"tool": "input", "table": "uploads.main.amounts"},
+        "s": {"tool": "select", "input": "a", "cast": {"amount": "decimal"}},
+    }}  # fmt: skip
+    body = client.post("/api/run", json={"workflow": workflow, "steps": ["s"]}).json()
+    result = body["steps"]["s"]["outputs"]["out"]["result"]
+    assert result["warnings"] == [
+        "1 value in `amount` couldn't be converted to decimal and is now empty"
+    ]
+    assert result["error"] is None
+    assert [row[1] for row in result["rows"]] == [12.5, None, None, 7.0]
+
+
+def test_run_reports_query_errors_per_output(client: TestClient) -> None:
+    workflow = {"name": "t", "version": 1, "connection": "local", "steps": {
+        "o": {"tool": "input", "table": "demo.sales.orders"},
+        "m": {"tool": "formula", "input": "o", "set": {"bad": "cast(status AS INTEGER)"}},
+    }}  # fmt: skip
+    body = client.post("/api/run", json={"workflow": workflow}).json()
+    assert body["steps"]["o"]["outputs"]["out"]["result"]["error"] is None
+    error = body["steps"]["m"]["outputs"]["out"]["result"]["error"]
+    assert error and "Conversion" in error
+
+
+# ---------------------------------------------------------------- workflow files
+
+
+def test_save_list_and_load(client: TestClient, settings: Settings) -> None:
+    workflow = example() | {"description": "Revenue per region", "layout": {"lines": [40, 60]}}
+    response = client.put("/api/workflows/revenue-by-region", json=workflow)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"name": "revenue-by-region", "file": "revenue-by-region.yaml"}
+    text = (settings.workflows_dir / "revenue-by-region.yaml").read_text(encoding="utf-8")
+    assert "lines: {tool: input, table: demo.sales.order_lines}" in text
+
+    assert client.get("/api/workflows").json() == [
+        {"name": "revenue-by-region", "description": "Revenue per region", "error": None}
+    ]
+    loaded = client.get("/api/workflows/revenue-by-region").json()
+    assert loaded == workflow
+
+
+def test_save_keeps_broken_steps(client: TestClient) -> None:
+    workflow = example()
+    workflow["steps"]["half_done"] = {"tool": "filter", "input": "orders"}
+    assert client.put("/api/workflows/revenue-by-region", json=workflow).status_code == 200
+    loaded = client.get("/api/workflows/revenue-by-region").json()
+    assert loaded["steps"]["half_done"] == {"tool": "filter", "input": "orders"}
+
+
+def test_save_name_must_match(client: TestClient) -> None:
+    response = client.put("/api/workflows/other-name", json=example())
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("name", ["..%2F..%2Fevil", "Bad Name", "a.b", "x" * 65])
+def test_invalid_workflow_names(client: TestClient, name: str) -> None:
+    assert client.get(f"/api/workflows/{name}").status_code in (404, 422)
+
+
+def test_missing_workflow_is_404(client: TestClient) -> None:
+    assert client.get("/api/workflows/nothing-here").status_code == 404
+
+
+def test_listing_shows_unreadable_files(client: TestClient, settings: Settings) -> None:
+    settings.workflows_dir.mkdir()
+    (settings.workflows_dir / "broken.yaml").write_text("name: [", encoding="utf-8")
+    listed = client.get("/api/workflows").json()
+    assert listed[0]["name"] == "broken" and "invalid YAML" in listed[0]["error"]
+    response = client.get("/api/workflows/broken")
+    assert response.status_code == 422
+    assert "invalid YAML" in response.json()["detail"]["issues"][0]["message"]
+
+
+def test_demo_workflow_in_repo_runs(client: TestClient) -> None:
+    """workflows/revenue-by-region.yaml (the roadmap demo) loads, is valid and runs."""
+    repo_workflows = Path(__file__).resolve().parents[2] / "workflows"
+    workflow = load_workflow_file(repo_workflows, "revenue-by-region")
+    body = workflow.model_dump(mode="json", exclude_none=True)
+    response = client.post("/api/run", json={"workflow": body})
+    assert response.status_code == 200
+    plan = response.json()
+    assert plan["ok"], plan["issues"]
+    ranked = plan["steps"]["ranked"]["outputs"]["out"]["result"]
+    assert ranked["error"] is None
+    assert [c["name"] for c in ranked["columns"]] == ["region", "revenue", "orders"]
+    revenue = [row[1] for row in ranked["rows"]]
+    assert revenue == sorted(revenue, reverse=True)
