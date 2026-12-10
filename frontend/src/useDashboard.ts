@@ -1,7 +1,7 @@
 // The numbers of a dashboard, fetched from POST /api/dashboard and cached in the browser per
 // (the dashboard's upstream chain, the filters): going back to an earlier filter is instant.
 // A filter change waits FILTER_DELAY_MS, so clicking through several values sends one request.
-// The overview (filter lists, date range, data quality) doesn't depend on the filters; it is
+// The overview (filter lists, date range) doesn't depend on the filters; it is
 // asked for once per upstream chain.
 
 import { useEffect, useState } from 'react'
@@ -19,7 +19,7 @@ export interface DashboardState {
   stale: boolean
   loading: boolean
   error: string | null
-  /** Filter lists, date range and data quality (same for every filter). */
+  /** Filter lists and date range (same for every filter). */
   overview: DashboardOut | null
 }
 

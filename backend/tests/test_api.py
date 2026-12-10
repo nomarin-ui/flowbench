@@ -394,10 +394,7 @@ def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) ->
     assert data["date_range"][0] >= "2026-01-01"
     assert "has the highest total revenue" in data["highlights"][0]["text"]
     assert data["highlights"][0]["rule"] == "top" and data["locale"] == "nl-NL"
-    (quality,) = data["quality"]
-    assert quality["source"] == "this_year" and quality["row_count"] == data["table"]["row_count"]
-    region = next(c for c in quality["columns"] if c["column"] == "region")
-    assert region["empty"] > 0  # the demo data has customers without a region
+    assert "quality" not in data  # see /api/quality
 
     filtered = client.post("/api/dashboard", json={
         "workflow": workflow, "step": "board", "overview": False,
@@ -410,7 +407,6 @@ def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) ->
     north_total = sum(p[1] for p in filtered["charts"][1]["points"])
     assert north_total == pytest.approx(filtered["kpis"][0]["value"])
     assert filtered["filter_options"] == [] and filtered["date_range"] is None
-    assert filtered["quality"] == []
 
 
 @pytest.mark.parametrize(
@@ -531,6 +527,8 @@ def test_quality_of_the_dashboards_inputs_finds_the_demo_problems(client: TestCl
     cell = next(c for c in lines["cells"]
                 if (c["column"], c["dimension"]) == ("quantity", "validity"))  # fmt: skip
     assert cell["affected"] == negative["affected"] and cell["severity"] == "high"
+    check = next(c for c in lines["checks"] if c["id"] == "negative:quantity")
+    assert check["title"] == "Negative numbers" and check["status"] == "issue"
 
 
 def test_quality_shows_before_and_after_fix_steps(client: TestClient) -> None:

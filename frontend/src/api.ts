@@ -107,13 +107,6 @@ export interface HighlightOut {
   text: string
 }
 
-export interface QualityOut {
-  source: string
-  row_count: number
-  duplicate_rows: number
-  columns: { column: string; type: string; empty: number; problems: string[] }[]
-}
-
 export interface DashboardOut {
   step: string
   title: string | null
@@ -132,7 +125,6 @@ export interface DashboardOut {
   filter_options: { column: string; values: unknown[]; more: boolean }[]
   date_range: [string, string] | null
   highlights: HighlightOut[]
-  quality: QualityOut[]
 }
 
 export interface DashboardRequest {
@@ -142,6 +134,120 @@ export interface DashboardRequest {
   date_from: string | null
   date_to: string | null
   overview: boolean
+}
+
+// ---------------------------------------------------------------- data quality
+
+export type Dimension = 'completeness' | 'uniqueness' | 'validity' | 'consistency'
+export type Severity = 'high' | 'medium' | 'low'
+export type Band = 'good' | 'attention' | 'poor'
+
+export interface AcceptOut {
+  issue: string
+  reason: string
+  by?: string | null
+  date?: string | null
+}
+
+export interface QualityIssueOut {
+  /** `check:column(s)`, the same in every run (used to accept it). */
+  id: string
+  kind: string
+  dimension: Dimension
+  /** `"*"` for checks on whole rows. */
+  columns: string[]
+  severity: Severity
+  affected: number
+  rows: number
+  share: number
+  impact: number
+  title: string
+  explanation: string
+  /** A step config that fixes it (without `input`), if there is one. */
+  fix: Record<string, unknown> | null
+  fix_note: string
+  source_advice: string
+  accepted: AcceptOut | null
+}
+
+export interface QualityCheckOut {
+  id: string
+  kind: string
+  title: string
+  dimension: Dimension
+  columns: string[]
+  affected: number
+  status: 'passed' | 'issue' | 'not_reported'
+  note: string
+}
+
+export interface QualityCellOut {
+  column: string
+  dimension: Dimension
+  checked: boolean
+  affected: number
+  share: number
+  severity: Severity | null
+  accepted: boolean
+}
+
+export interface DimensionOut {
+  name: Dimension
+  checked: boolean
+  score: number | null
+  band: Band | null
+  /** Points of its most severe issue. */
+  points: number
+  worst: string | null
+  affected_values: number
+  checked_values: number
+  issues: string[]
+}
+
+export interface QualityReportOut {
+  step: string
+  source: string
+  rows: number
+  score: number
+  band: Band
+  dimensions: DimensionOut[]
+  issues: QualityIssueOut[]
+  checks: QualityCheckOut[]
+  cells: QualityCellOut[]
+  unused_accepted: AcceptOut[]
+}
+
+export interface InputQualityOut {
+  input: string
+  /** The data the dashboard reads. */
+  after: QualityReportOut
+  /** Before the fix steps, if there are any. */
+  before: QualityReportOut | null
+  fixes: string[]
+}
+
+export interface DataQualityOut {
+  step: string
+  explanation: string
+  points: Record<Severity, number>
+  bands: Record<string, number>
+  inputs: InputQualityOut[]
+}
+
+export interface QualityRowsRequest {
+  workflow: Workflow
+  step: string
+  input: string
+  before?: boolean
+  issues: string[]
+  limit?: number
+}
+
+export interface QualityRowsOut {
+  columns: ColumnOut[]
+  rows: unknown[][]
+  row_count: number
+  truncated: boolean
 }
 
 /** An error from the API, with readable messages. */
@@ -204,6 +310,10 @@ export const api = {
     request<PlanOut>('/api/run', json('POST', { workflow, steps })),
   dashboard: (body: DashboardRequest, signal?: AbortSignal) =>
     request<DashboardOut>('/api/dashboard', { ...json('POST', body), signal }),
+  quality: (workflow: Workflow, step: string, signal?: AbortSignal) =>
+    request<DataQualityOut>('/api/quality', { ...json('POST', { workflow, step }), signal }),
+  qualityRows: (body: QualityRowsRequest, signal?: AbortSignal) =>
+    request<QualityRowsOut>('/api/quality/rows', { ...json('POST', body), signal }),
   listWorkflows: () => request<WorkflowSummary[]>('/api/workflows'),
   loadWorkflow: (name: string) => request<Workflow>(`/api/workflows/${encodeURIComponent(name)}`),
   saveWorkflow: (workflow: Workflow) =>

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.engine.dashboard import DashboardData
 from app.engine.planner import Plan
+from app.engine.quality import KINDS
 from app.engine.runner import OutputResult
 from app.engine.workflow import Issue
 from app.targets.base import Column, TableInfo
@@ -215,20 +216,6 @@ class FilterOptionsOut(BaseModel):
     more: bool = Field(description="there are more values than listed")
 
 
-class ColumnQualityOut(BaseModel):
-    column: str
-    type: str
-    empty: int = Field(description="empty (NULL) values")
-    problems: list[str] = Field(description="other findings, as short sentences")
-
-
-class QualityOut(BaseModel):
-    source: str = Field(description="the input (step or step.port)")
-    row_count: int
-    duplicate_rows: int = Field(description="rows that repeat another row exactly")
-    columns: list[ColumnQualityOut]
-
-
 class HighlightOut(BaseModel):
     rule: Literal["top", "bottom", "mover", "stand_out"]
     why: str = Field(description="the rule that produced it, in words")
@@ -247,7 +234,6 @@ class DashboardOut(BaseModel):
     filter_options: list[FilterOptionsOut] = Field(description="only with `overview`")
     date_range: tuple[Any, Any] | None = Field(description="only with `overview`")
     highlights: list[HighlightOut] = Field(description="rule-based, for the current filters")
-    quality: list[QualityOut] = Field(description="per input, not filtered; only with `overview`")
 
 
 def dashboard_out(data: DashboardData) -> DashboardOut:
@@ -304,15 +290,6 @@ def dashboard_out(data: DashboardData) -> DashboardOut:
         if data.date_range
         else None,
         highlights=[HighlightOut(**vars(h)) for h in data.highlights],
-        quality=[
-            QualityOut(
-                source=q.source,
-                row_count=q.row_count,
-                duplicate_rows=q.duplicate_rows,
-                columns=[ColumnQualityOut(**vars(c)) for c in q.columns],
-            )
-            for q in data.quality
-        ],
     )
 
 
@@ -347,6 +324,7 @@ class QualityIssueOut(BaseModel):
 class QualityCheckOut(BaseModel):
     id: str
     kind: str
+    title: str
     dimension: str
     columns: list[str]
     affected: int
@@ -446,7 +424,7 @@ def quality_report_out(report: Any, accepts: dict[str, Any]) -> QualityReportOut
             )
             for i in report.issues
         ],
-        checks=[QualityCheckOut(**vars(c)) for c in report.checks],
+        checks=[QualityCheckOut(**vars(c), title=KINDS[c.kind][1]) for c in report.checks],
         cells=[
             QualityCellOut(
                 column=c.column,

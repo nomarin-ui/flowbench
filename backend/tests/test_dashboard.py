@@ -1,4 +1,4 @@
-"""Dashboard tool: format, checks and (further down) its queries, highlights and data quality."""
+"""Dashboard tool: format, checks and (further down) its queries and highlights."""
 
 from __future__ import annotations
 
@@ -19,12 +19,11 @@ from app.engine.dashboard import (
     DashboardData,
     DashboardError,
     Filters,
-    Sources,
     complete_period,
     dashboard_data,
 )
 from app.engine.graph import check_workflow
-from app.engine.insights import quality, stand_out_periods, top_and_bottom
+from app.engine.insights import stand_out_periods, top_and_bottom
 from app.engine.numbers import format_value
 from app.engine.planner import Plan, plan_workflow
 from app.engine.runner import parse_refs
@@ -498,46 +497,6 @@ def test_biggest_mover_and_highlights_in_the_response(target: DuckDBTarget) -> N
         f"{region}: total amount {format_value(march)} in Mar 2026, +{moved * 100:.0f}% vs "
         f"Feb 2026 ({format_value(february)}); the biggest change by region."
     )
-
-
-# ---------------------------------------------------------------- data quality
-
-
-def test_quality_finds_each_kind_of_problem(target: DuckDBTarget) -> None:
-    plan = make_plan(target, {"board": {"tool": "dashboard", "inputs": ["people", "sales"]}})
-    dash = plan.steps["board"].planned.state["dashboard"]
-    sources = Sources(plan, "board", dash, target, Filters({"region": ["North"]}), 10)
-    people, sales = quality(sources, today=dt.date(2026, 12, 9))
-    assert (people.source, people.row_count, people.duplicate_rows) == ("people", 41, 1)
-    found = {c.column: (c.empty, c.problems) for c in people.columns}
-    assert found["email"] == (0, [
-        "2 values repeat an earlier one in a column that is otherwise unique (e.g. 'p1@x.org')",
-        "1 value starts or ends with a space (e.g. ' p13@x.org')",
-    ])  # fmt: skip
-    assert found["person_id"] == (0, [
-        "1 value repeats an earlier one in a column that is otherwise unique (e.g. '40')",
-    ])  # fmt: skip
-    assert found["signup"] == (0, ["1 date in the future (latest 2099-01-01)"])
-    assert (
-        found["score"][1][0]
-        == "1 negative value (lowest -3) in a column that is otherwise 0 or more"
-    )  # noqa: E501
-    assert len(found["score"][1]) == 1  # 5000 is far out, but 1 of 41 isn't rare
-    assert found["note"] == (6, [])
-    # Not filtered: the region filter doesn't apply to the data-quality panel.
-    assert sales.row_count == 1820
-    qty = next(c for c in sales.columns if c.column == "qty")
-    assert qty.problems == [
-        "18 negative values (lowest -1) in a column that is otherwise 0 or more",
-        "1 value far outside the usual range (below -5 or above 9)",
-    ]
-
-
-def test_far_values_are_reported_only_when_rare(target: DuckDBTarget) -> None:
-    plan = make_plan(target, {"board": {"tool": "dashboard", "inputs": ["sales"]}})
-    dash = plan.steps["board"].planned.state["dashboard"]
-    (report,) = quality(Sources(plan, "board", dash, target, Filters(), 10))
-    assert [c.problems for c in report.columns if c.column in ("amount", "day")] == [[], []]
 
 
 class Watched:
