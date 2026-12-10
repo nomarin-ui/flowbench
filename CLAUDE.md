@@ -186,6 +186,19 @@ overruled. The alternatives are listed in `docs/overnight-report.md`.
 | N16 | **Server cache** (in memory, per API process): the last **64** answers, kept at most **10 min**, keyed on the dashboard step and the steps feeding it (not the layout or unrelated steps), the filters, `overview` and the data files' modification times. Answers with a failed tile aren't kept. The browser keeps its own cache (50 answers) and waits **300 ms** after a filter change. |
 | N17 | **URL hash** `#workflow=<saved name>&view=dashboard&step=<board>`: a reload or shared link reopens the saved workflow (not unsaved edits) and the view. Only saved workflows get a name in the hash. |
 
+### Phase 2b (data quality), branch `phase-2b-data-quality`
+
+Plan approved 2026-12-10 with Q1 (a) Unique tool, Q2 (b) optional `fixes: <step>` field, Q3 two
+new endpoints, Q4 plant ~15 orders before signup, Q5 (a) severity points + % of rows, plus
+"accept as expected" (storage format pending approval) and a wide-table test. The quality view
+lives **inside the existing dashboard** (replacing its data-quality panel), not in a separate tab.
+
+| # | Decision |
+| --- | --- |
+| N18 | **Checks and thresholds** as listed in the docstring of `app/engine/quality.py` (13 checks over completeness, uniqueness, validity, consistency). Repeated values are only checked in ids (≥ 99 % distinct) and identifier-like text (email, phone, code, sku, `*_number`; ≥ 90 % distinct), not in names (241 demo customers share a name legitimately). Blank text counts as empty. A value counts once per dimension (percentage > negative > far out). Issue ids are `kind:columns`, stable across runs. |
+| N19 | **Queries per step:** one profile aggregate (`SUM(CASE WHEN … THEN 1 ELSE 0 END)` per check, `APPROX_QUANTILE` → `PERCENTILE_APPROX` on Databricks), one detail aggregate only for windows (repeated values, duplicate rows), quartile fences and links to other steps, one small GROUP BY per column with spelling variants, and one query for heat-map cells with two problems. Windows are skipped when the profile proves there can't be repeats (a unique column). Steps run side by side (`max_parallel`). Demo: all 7 tables in about 1.2 s. |
+| N20 | **Fix configs:** Formula for empty text ('Unknown'), spaces (TRIM) and spellings (CASE); Filter for empty numbers/dates, negatives, percentages, odd dates and date order within a row; Unique for duplicate rows and repeated ids/identifiers (keep first, lowest id); none for far-out numbers, cross-step date order and missing references (source advice only). |
+
 ## Notes and gotchas
 
 - **DuckDB 2.0:** relations (`con.sql(...)`) no longer have `fetchone()`/`fetchall()` caching;
