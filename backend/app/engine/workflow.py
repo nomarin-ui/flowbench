@@ -10,6 +10,7 @@ See docs/workflow-format.md. A workflow is parsed in two stages:
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +44,7 @@ TOOL_PORTS: dict[str, tuple[str, ...]] = {
     "union": ("out",),
     "summarize": ("out",),
     "sort": ("out",),
+    "unique": ("unique", "duplicates"),
     "dashboard": (),  # an end point: nothing reads from a dashboard
 }
 CAST_TYPES = ("string", "integer", "decimal", "double", "boolean", "date", "timestamp")
@@ -103,12 +105,53 @@ class _Step(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class InputStep(_Step):
+ISSUE_ID = r"^[a-z_]+:[^\s].*$"  # check kind and column(s), e.g. "empty:fax"
+
+
+class QualityAccept(_Step):
+    """A data-quality issue accepted as expected: shown, but not counted in the score."""
+
+    issue: str = Field(pattern=ISSUE_ID)
+    reason: str = Field(min_length=1)
+    by: str | None = None
+    date: str | None = None  # ISO date, quoted in YAML (an unquoted date is rejected)
+
+    @field_validator("date")
+    @classmethod
+    def _iso_date(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                dt.date.fromisoformat(value)
+            except ValueError as exc:
+                raise ValueError("must be a date written as YYYY-MM-DD") from exc
+        return value
+
+
+class QualitySettings(_Step):
+    accept: list[QualityAccept] = Field(default_factory=list)
+
+    @field_validator("accept")
+    @classmethod
+    def _once(cls, value: list[QualityAccept]) -> list[QualityAccept]:
+        issues = [a.issue for a in value]
+        if len(set(issues)) != len(issues):
+            raise ValueError("the same issue is accepted twice")
+        return value
+
+
+class _ToolStep(_Step):
+    """Fields every step may have."""
+
+    fixes: str | None = Field(None, pattern=STEP_NAME)  # the step whose data this step fixes
+    quality: QualitySettings | None = None
+
+
+class InputStep(_ToolStep):
     tool: Literal["input"]
     table: str = Field(min_length=1)
 
 
-class SelectStep(_Step):
+class SelectStep(_ToolStep):
     tool: Literal["select"]
     input: Ref
     keep: list[ColumnName] | None = None
@@ -123,13 +166,13 @@ class SelectStep(_Step):
         return self
 
 
-class FilterStep(_Step):
+class FilterStep(_ToolStep):
     tool: Literal["filter"]
     input: Ref
     where: str = Field(min_length=1)
 
 
-class FormulaStep(_Step):
+class FormulaStep(_ToolStep):
     tool: Literal["formula"]
     input: Ref
     set: dict[str, str] = Field(min_length=1)
@@ -148,20 +191,20 @@ class JoinKey(_Step):
     right: ColumnName
 
 
-class JoinStep(_Step):
+class JoinStep(_ToolStep):
     tool: Literal["join"]
     left: Ref
     right: Ref
     keys: list[ColumnName | JoinKey] = Field(min_length=1)
 
 
-class UnionStep(_Step):
+class UnionStep(_ToolStep):
     tool: Literal["union"]
     inputs: list[Ref] = Field(min_length=2)
     mode: Literal["by_name", "by_position"] = "by_name"
 
 
-class SummarizeStep(_Step):
+class SummarizeStep(_ToolStep):
     tool: Literal["summarize"]
     input: Ref
     group_by: list[ColumnName] = Field(default_factory=list)
@@ -186,10 +229,18 @@ class SummarizeStep(_Step):
         return self
 
 
-class SortStep(_Step):
+class SortStep(_ToolStep):
     tool: Literal["sort"]
     input: Ref
     by: dict[str, Literal["asc", "desc"]] = Field(min_length=1)
+
+
+class UniqueStep(_ToolStep):
+    tool: Literal["unique"]
+    input: Ref
+    keys: list[ColumnName] = Field(min_length=1)  # one row per combination of these
+    keep: Literal["first", "last"] = "first"
+    order_by: dict[str, Literal["asc", "desc"]] = Field(default_factory=dict)  # default: all
 
 
 class _Measure(_Step):
@@ -227,7 +278,7 @@ class DashboardTable(_Step):
     columns: list[ColumnName] | None = None  # default: all columns
 
 
-class DashboardStep(_Step):
+class DashboardStep(_ToolStep):
     tool: Literal["dashboard"]
     inputs: list[Ref] = Field(min_length=1)
     title: str | None = None
@@ -256,7 +307,7 @@ class DashboardStep(_Step):
 
 Step = Annotated[
     InputStep | SelectStep | FilterStep | FormulaStep | JoinStep | UnionStep | SummarizeStep
-    | SortStep | DashboardStep,
+    | SortStep | UniqueStep | DashboardStep,
     Field(discriminator="tool"),
 ]  # fmt: skip
 _STEP_ADAPTER: TypeAdapter[Step] = TypeAdapter(Step)
@@ -523,12 +574,19 @@ def dump_workflow(workflow: Workflow) -> str:
 
 
 def _step_yaml(config: dict[str, Any]) -> dict[str, Any]:
-    """One line per step; a dashboard (a long config) gets one line per field and widget."""
-    if config.get("tool") != "dashboard":
+    """One line per step; a dashboard (a long config) or a step with quality settings gets one
+    line per field, widget and accepted issue."""
+    if config.get("tool") != "dashboard" and "quality" not in config:
         return _FlowDict(_tool_first(config))
     block: dict[str, Any] = {}
     for key, value in _tool_first(config).items():
-        if isinstance(value, list) and any(isinstance(v, dict) for v in value):
+        if key == "quality" and isinstance(value, dict):
+            block[key] = {
+                k: [_FlowDict(a) if isinstance(a, dict) else a for a in v]
+                if isinstance(v, list) else v
+                for k, v in value.items()
+            }  # fmt: skip
+        elif isinstance(value, list) and any(isinstance(v, dict) for v in value):
             block[key] = [_FlowDict(v) if isinstance(v, dict) else v for v in value]
         elif isinstance(value, dict):
             block[key] = _FlowDict(value)

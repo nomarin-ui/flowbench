@@ -136,7 +136,7 @@ The Databricks contents are not known yet, so the first versions use a **synthet
 | returns | order line, return date, reason | 8,000 |
 | campaigns | id, channel, start/end date, spend | 60 |
 
-The generator adds realistic patterns (seasonality, a holiday peak, a struggling region, one campaign that works) so the dashboard has a story to tell, and a few deliberate data-quality problems (missing regions, duplicate customers) so the profiling features have something to find. Once the real Databricks tables are known, the demo workflows are repointed at them.
+The generator adds realistic patterns (seasonality, a holiday peak, a struggling region, one campaign that works) so the dashboard has a story to tell, and a few deliberate data-quality problems (missing regions, duplicate customers, negative quantities, discounts above 100%, orders before the customer's signup) so the profiling features have something to find. Once the real Databricks tables are known, the demo workflows are repointed at them.
 
 ## Roadmap
 

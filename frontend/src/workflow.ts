@@ -2,7 +2,16 @@
 // functions that edit it. The canvas is drawn from this; every edit goes through here.
 
 export type ToolName =
-  'input' | 'select' | 'filter' | 'formula' | 'join' | 'union' | 'summarize' | 'sort' | 'dashboard'
+  | 'input'
+  | 'select'
+  | 'filter'
+  | 'formula'
+  | 'join'
+  | 'union'
+  | 'summarize'
+  | 'sort'
+  | 'unique'
+  | 'dashboard'
 
 export interface StepConfig {
   tool: string
@@ -70,6 +79,14 @@ export const TOOLS: Record<ToolName, ToolInfo> = {
     slots: ['input'],
     ports: ['out'],
   },
+  unique: {
+    label: 'Unique',
+    group: 'Prepare',
+    glyph: '①',
+    description: 'Keep one row per key; the repeats go to a second output',
+    slots: ['input'],
+    ports: ['unique', 'duplicates'],
+  },
   join: {
     label: 'Join',
     group: 'Combine',
@@ -111,6 +128,8 @@ export const PORT_LABELS: Record<string, string> = {
   inner: '=',
   left_unmatched: 'L',
   right_unmatched: 'R',
+  unique: 'U',
+  duplicates: 'D',
 }
 
 export function toolInfo(tool: string): ToolInfo | undefined {
@@ -292,6 +311,7 @@ export function renameStep(workflow: Workflow, from: string, to: string): Workfl
       else if (Array.isArray(value))
         next[slot] = value.map((v) => (typeof v === 'string' ? rename(v) : v))
     }
+    if (config.fixes === from) next.fixes = to // the step a fix step fixes
     steps[name === from ? to : name] = next
   }
   const layout: Record<string, [number, number]> = {}
@@ -310,6 +330,119 @@ function withStep(workflow: Workflow, step: string, config: StepConfig): Workflo
 
 export const STEP_NAME = /^[a-z][a-z0-9_]*$/
 export const WORKFLOW_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/
+
+// ------------------------------------------------------------------ data quality
+
+export interface Acceptance {
+  issue: string
+  reason: string
+  by?: string
+  date?: string
+}
+
+/** The step whose data a dashboard input is: the one its fix steps fix, else its own step. */
+export function fixedStep(workflow: Workflow, ref: string): string {
+  const [step] = splitRef(workflow, ref)
+  const fixes = workflow.steps[step]?.fixes
+  return typeof fixes === 'string' && fixes in workflow.steps ? fixes : step
+}
+
+/** Every reference to `step.port` in `config`'s input slots replaced by `to`. */
+function rewired(
+  workflow: Workflow,
+  config: StepConfig,
+  step: string,
+  port: string,
+  to: string,
+): StepConfig {
+  const next = { ...config }
+  const swap = (ref: string) => {
+    const [s, p] = splitRef(workflow, ref)
+    return s === step && p === port ? to : ref
+  }
+  for (const slot of toolInfo(config.tool)?.slots ?? []) {
+    const value = config[slot]
+    if (typeof value === 'string') next[slot] = swap(value)
+    else if (Array.isArray(value))
+      next[slot] = value.map((v) => (typeof v === 'string' ? swap(v) : v))
+  }
+  return next
+}
+
+/**
+ * Insert a fix step right after `ref` (a dashboard input): it reads `ref`, says which step it
+ * fixes (`fixes`, the start of the chain), and every step that read `ref` reads it instead.
+ * `fix` is the step config the data-quality check suggested (without `input`).
+ */
+export function addFixStep(
+  workflow: Workflow,
+  ref: string,
+  fix: Record<string, unknown>,
+): { workflow: Workflow; name: string } {
+  const [source, port] = splitRef(workflow, ref)
+  const root = fixedStep(workflow, ref)
+  let n = 1
+  while (`${root}_fix_${n}` in workflow.steps) n += 1
+  const name = `${root}_fix_${n}`
+  const { tool, ...settings } = fix
+  const steps: Record<string, StepConfig> = {}
+  for (const [other, config] of Object.entries(workflow.steps))
+    steps[other] = rewired(workflow, config, source, port, name)
+  steps[name] = { tool: String(tool), input: ref, ...settings, fixes: root }
+  // Below the step it reads from, in the first free spot.
+  const layout = { ...workflow.layout }
+  const [x, y] = layout[source] ?? [80, 80]
+  let position: [number, number] = [x + 40, y + 110]
+  const taken = Object.values(layout)
+  while (taken.some(([a, b]) => Math.abs(a - position[0]) < 180 && Math.abs(b - position[1]) < 70))
+    position = [position[0], position[1] + 90]
+  layout[name] = position
+  return { name, workflow: { ...workflow, steps, layout } }
+}
+
+/** Take a fix step out again: the steps that read it read its input instead. */
+export function removeFixStep(workflow: Workflow, step: string): Workflow {
+  const config = workflow.steps[step]
+  if (!config || typeof config.input !== 'string') return deleteStep(workflow, step)
+  const port = defaultPort(workflow, step)
+  const steps: Record<string, StepConfig> = {}
+  for (const [other, c] of Object.entries(workflow.steps))
+    steps[other] = other === step ? c : rewired(workflow, c, step, port, config.input)
+  return deleteStep({ ...workflow, steps }, step)
+}
+
+function accepts(config: StepConfig | undefined): Acceptance[] {
+  const quality = config?.quality as { accept?: Acceptance[] } | undefined
+  return Array.isArray(quality?.accept) ? quality.accept : []
+}
+
+/** Accept an issue as expected on `step` (it is no longer counted in the score). */
+export function acceptIssue(workflow: Workflow, step: string, acceptance: Acceptance): Workflow {
+  const config = workflow.steps[step]
+  if (!config) return workflow
+  const entry: Acceptance = { issue: acceptance.issue, reason: acceptance.reason }
+  if (acceptance.by) entry.by = acceptance.by
+  if (acceptance.date) entry.date = acceptance.date
+  const accept = [...accepts(config).filter((a) => a.issue !== acceptance.issue), entry]
+  const quality = { ...(config.quality as object | undefined), accept }
+  return withStep(workflow, step, { ...config, quality })
+}
+
+/** Remove the acceptance of `issue` from each of `steps` that has one. */
+export function removeAcceptance(workflow: Workflow, steps: string[], issue: string): Workflow {
+  let next = workflow
+  for (const step of steps) {
+    const config = next.steps[step]
+    const current = accepts(config)
+    if (!config || !current.some((a) => a.issue === issue)) continue
+    const accept = current.filter((a) => a.issue !== issue)
+    const { quality, ...rest } = config
+    const kept: Record<string, unknown> = { ...(quality as object), accept }
+    if (accept.length === 0) delete kept.accept
+    next = withStep(next, step, Object.keys(kept).length > 0 ? { ...rest, quality: kept } : rest)
+  }
+  return next
+}
 
 // ------------------------------------------------------------------ preview cache key
 

@@ -5,7 +5,7 @@ import { Palette } from './Palette.tsx'
 
 afterEach(cleanup)
 
-test('shows the nine tools and adds one on click', () => {
+test('shows the ten tools and adds one on click', () => {
   const onAdd = vi.fn()
   render(<Palette onAdd={onAdd} />)
   const tools = screen.getAllByRole('button')
@@ -15,6 +15,7 @@ test('shows the nine tools and adds one on click', () => {
     'Filter',
     'Formula',
     'Sort',
+    'Unique',
     'Join',
     'Union',
     'Summarize',

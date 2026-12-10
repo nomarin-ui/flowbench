@@ -31,7 +31,8 @@ This generates `data/demo.duckdb` (about 5 seconds): a made-up retail company wi
 readable in workflows as `demo.sales.<table>` (customers, products, stores, orders, order_lines,
 returns, campaigns). The data is the same on every run (fixed seed). It has seasonality, a
 holiday peak, a struggling region (East) and one campaign that works, plus some deliberate
-data-quality problems (missing regions, duplicate customers, a few odd order lines). Options:
+data-quality problems (missing regions, duplicate customers, a few odd order lines, about
+15 orders placed before the customer signed up). Options:
 `npm run demo-data -- --seed 7 --scale 0.1`.
 
 ## Run locally
@@ -66,17 +67,51 @@ instead of picking another port. `npm run stop` stops leftover Flowbench servers
 ## Dashboards
 
 A **Dashboard** step (palette group *Output*) turns one or more steps into KPI tiles, charts,
-highlights, a data-quality panel and an optional table. Try it with `revenue-dashboard`:
+highlights, an optional table and a data-quality section. Try it with `revenue-dashboard`:
 
 1. **Open… → revenue-dashboard**, click the **board** step, then **Open dashboard** (or the
    **Dashboard** button in the top bar).
 2. **Filter:** pick a date range, choose values in the filter menus, or click a bar. Filters show
    as chips; ✕ removes one. Going back to an earlier filter is instant (cached).
-3. **Highlights** say what stands out and, under *Why?*, which rule found it. **Data quality**
-   lists empty values, duplicates, odd numbers and dates per input (all rows, not filtered).
+3. **Highlights** say what stands out and, under *Why?*, which rule found it.
 4. **Settings** (click the board step in the Workflow view): number locale, date column and
    period, filters, tiles and charts with their format (number, € currency, percent) and chart
    type. *Suggest tiles and charts from the data* fills in a first version.
+
+### Data quality
+
+Below the highlights, the dashboard checks each of its inputs (all rows; the filters don't
+apply) and shows:
+
+- **A score from 0 to 100** per input, *Good* (90 or more), *Needs attention* (70 or more) or
+  *Poor*, and a score for each of four areas: **Completeness** (empty values), **Uniqueness**
+  (duplicate rows, repeated ids and e-mail addresses), **Validity** (negative numbers,
+  percentages outside 0–100%, far-out numbers, odd dates, spaces around text) and
+  **Consistency** (dates in the wrong order, also against another input, missing references,
+  the same value spelled differently).
+  The score is the weakest of the four areas; each area loses points for how bad its worst
+  problem is and for how much of the data is affected. In numbers: an area's score is
+  100 − the points of its worst problem (high 15, medium 5, low 1) − the percentage of checked
+  values with a problem. **How is this calculated?** under each area shows its own sum and every
+  check that ran.
+- **Problems per column:** a heat map with a row per column and a column per area. The colour is
+  the worst severity, the text the share of rows with a problem (– means not checked). Click a
+  cell to see those rows.
+- **Issues by impact** (rows × severity), each with an explanation, *Show rows*, and:
+  - **Add fix step**: puts the suggested step (a Formula, Filter or Unique) right after the
+    input, on the canvas, and the score shows *before the fix steps → now*. *Review on canvas*
+    shows it in the workflow; *Remove* takes it out again.
+  - **Copy for the data owner**: a short message with the advice and a few example rows, to fix
+    the problem where the data comes from.
+  - **Accept as expected…**: with a reason, the issue no longer counts. It is written in the
+    workflow (`quality.accept`); an acceptance that no longer matches any check is shown as a
+    warning with *Remove*.
+
+Fix steps and acceptances are changes to the workflow: **Save** keeps them.
+
+The demo data has these problems on purpose: customers without a region, customers entered twice
+(same e-mail), negative quantities, discounts above 100%, and about 15 orders placed before the
+customer signed up.
 
 The dashboard follows your system's dark mode. The URL keeps the saved workflow and the view
 (`#workflow=revenue-dashboard&view=dashboard&step=board`), so a reload comes back to it.
@@ -91,7 +126,9 @@ With `npm run dev` running, the interactive API docs are at <http://localhost:80
 | `POST /api/uploads?filename=x.csv` | Upload a CSV (raw body, max 100 MB) as `uploads.main.<name>` |
 | `POST /api/validate` | Check a workflow: per step status, issues and output columns |
 | `POST /api/run` | Run a workflow (or only `steps`): first 1,000 rows, row count and profile per output |
-| `POST /api/dashboard` | Numbers of a dashboard step for the given filters: KPIs, chart points, table, highlights; with `overview`, also filter values and data quality |
+| `POST /api/dashboard` | Numbers of a dashboard step for the given filters: KPIs, chart points, table, highlights; with `overview`, also filter values and the date range |
+| `POST /api/quality` | Data quality of a dashboard's inputs: scores, checks, heat-map cells and issues with fixes (before and after fix steps) |
+| `POST /api/quality/rows` | The rows of an input with the given issues (first 1,000, or `limit`) |
 | `GET /api/workflows`, `GET`/`PUT /api/workflows/{name}` | List, load and save files in `workflows/` |
 
 The workflow format is described in [docs/workflow-format.md](docs/workflow-format.md).

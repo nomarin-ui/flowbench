@@ -310,9 +310,7 @@ async function chartsDrawn(page: Page, count: number) {
   await expect(page.locator('.chart-canvas svg')).toHaveCount(count)
 }
 
-test('9. dashboard: tiles, charts, highlights and data quality; click a bar to filter', async ({
-  page,
-}) => {
+test('9. dashboard: tiles, charts and highlights; click a bar to filter', async ({ page }) => {
   await openDashboardDemo(page)
   await node(page, 'board').click()
   await expect(dataArea(page)).toContainText('"board" is a dashboard')
@@ -334,8 +332,6 @@ test('9. dashboard: tiles, charts, highlights and data quality; click a bar to f
   await expect(highlights).toContainText('has the highest Revenue: € ')
   await highlights.getByText('Why?').first().click()
   await expect(highlights).toContainText('robust standard deviations')
-  await expect(card(page, 'Data quality')).toContainText('repeat an earlier one')
-  await expect(card(page, 'Data quality')).toContainText('customers')
   await shot(page, '9-dashboard')
 
   // Click the top bar (the largest region) of "Revenue by region": everything filters on it.
@@ -374,6 +370,144 @@ test('9. dashboard: tiles, charts, highlights and data quality; click a bar to f
   await expect(node(page, 'board')).toBeVisible()
 })
 
+/** Wait until the data-quality section has its report and its heat map is drawn. */
+async function qualityShown(page: Page) {
+  const quality = card(page, 'Data quality')
+  await expect(quality.getByRole('region', { name: 'Quality score' })).toContainText('/ 100')
+  await expect(quality.locator('.heatmap-canvas svg path')).not.toHaveCount(0)
+  return quality
+}
+
+/** Click the heat-map cell in the row of `column`, `area`-th area (0 = Completeness). */
+async function clickCell(page: Page, heat: Locator, column: string, area: number) {
+  const texts = heat.locator('svg text')
+  const label = (await texts.filter({ hasText: new RegExp(`^${column}$`) }).boundingBox())!
+  const box = (await heat.boundingBox())!
+  const plotLeft = label.x + label.width + 8
+  const width = (box.x + box.width - 8 - plotLeft) / 4
+  await page.mouse.click(plotLeft + width * (area + 0.5), label.y + label.height / 2)
+}
+
+/** Scroll the dashboard so that `locator` starts at the top of the screen. */
+const scrollToTop = (locator: Locator) =>
+  locator.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+
+test('10. data quality: scores per input and area, explained; a cell or issue shows its rows', async ({
+  page,
+}) => {
+  await openDashboardDemo(page)
+  await viewButton(page, 'Dashboard').click()
+  const quality = await qualityShown(page)
+  // One button per dashboard input; the first (revenue) is shown.
+  const inputs = quality.getByRole('group', { name: 'Input to check' })
+  await expect(inputs.getByRole('button')).toHaveText([/^revenue/, /^customers/])
+  for (const area of ['Completeness', 'Uniqueness', 'Validity', 'Consistency'])
+    await expect(quality.getByRole('region', { name: area })).toBeVisible()
+  // The demo's planted problems in the revenue input (orders, lines and customers joined).
+  const issues = quality.locator('.q-issues')
+  await expect(issues).toContainText('Empty values')
+  await expect(issues).toContainText('Negative numbers')
+  await expect(issues).toContainText('Dates in the wrong order')
+  await expect(issues).toContainText('Percentages outside 0–100%')
+  await expect(issues).toContainText('signup_date, order_date') // orders before signup
+  await scrollToTop(quality)
+  await shot(page, '10-quality')
+
+  // Customers: the empty regions and the repeated e-mail addresses.
+  await inputs.getByRole('button', { name: /^customers/ }).click()
+  await expect(issues).toContainText('Repeated values')
+  await expect(issues).toContainText('email')
+  const completeness = quality.getByRole('region', { name: 'Completeness' })
+  await completeness.getByText('How is this calculated?').click()
+  await expect(completeness).toContainText('The score is the weakest of the four areas')
+  await expect(completeness).toContainText('checked values have a problem) =')
+  await expect(completeness).toContainText('Empty values in region:')
+
+  // Click the region × Completeness cell: the rows without a region.
+  const heat = quality.locator('.heatmap-canvas')
+  await heat.scrollIntoViewIfNeeded()
+  await clickCell(page, heat, 'region', 0)
+  const rows = quality.getByRole('region', { name: 'Affected rows' })
+  await expect(rows).toContainText(/Rows with completeness problems in region · \d+ rows/)
+  await expect(rows.getByRole('columnheader', { name: /region/ })).toBeVisible()
+  await scrollToTop(quality.locator('.q-main'))
+  await shot(page, '10-quality-rows')
+
+  // An issue's "Show rows" does the same for that issue.
+  await quality
+    .getByRole('listitem', { name: 'Repeated values (email)' })
+    .getByRole('button', { name: 'Show rows' })
+    .click()
+  await expect(rows).toContainText('Rows with repeated values (email)')
+  await rows.getByRole('button', { name: 'Close' }).click()
+  await expect(rows).toHaveCount(0)
+})
+
+test('11. data quality: add fix steps, the score rises, review on canvas; accept and copy', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await openDashboardDemo(page)
+  await viewButton(page, 'Dashboard').click()
+  const quality = await qualityShown(page)
+  const inputs = quality.getByRole('group', { name: 'Input to check' })
+  await inputs.getByRole('button', { name: /^customers/ }).click()
+  const score = quality.getByRole('region', { name: 'Quality score' })
+  await expect(score).toContainText('84,7 / 100')
+
+  // Copy for the data owner: the advice and a few example rows on the clipboard.
+  const repeated = quality.getByRole('listitem', { name: 'Repeated values (email)' })
+  await repeated.getByRole('button', { name: 'Copy for the data owner' }).click()
+  await expect(repeated.getByRole('button', { name: 'Copied ✓' })).toBeVisible()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(copied).toContain('Data quality: repeated values in demo.sales.customers (email)')
+  expect(copied).toMatch(/Examples \(2 of 2 rows\):\r?\n- customer_id: \d+/)
+
+  // Add the suggested Unique step: the repeated e-mail addresses go, the score rises.
+  await repeated.getByRole('button', { name: 'Add fix step' }).click()
+  const notice = quality.getByRole('status', { name: 'Last change' })
+  await expect(notice).toContainText('Added the fix step customers_fix_1 (unique) after customers')
+  await expect(inputs.getByRole('button', { name: /^customers_fix_1/ })).toBeVisible()
+  await expect(score).toContainText('Before the fix steps 84,7 → now 94,7 (+10)')
+  await expect(quality.getByRole('listitem', { name: 'Repeated values (email)' })).toHaveCount(0)
+
+  // And the Formula for the empty regions: nothing left, 100.
+  const empty = quality.getByRole('listitem', { name: 'Empty values (region)' })
+  await empty.getByRole('button', { name: 'Add fix step' }).click()
+  await expect(score).toContainText('Before the fix steps 84,7 → now 100 (+15,3)')
+  await expect(score.getByRole('list', { name: 'Fix steps' })).toContainText('customers_fix_2')
+  await expect(quality.locator('.q-issues')).toContainText('No problems found.')
+  await scrollToTop(quality)
+  await shot(page, '11-quality-fixed')
+
+  // Review on canvas: the workflow view, the fix step selected, between customers and the rest.
+  await notice.getByRole('button', { name: 'Review on canvas' }).click()
+  await expect(node(page, 'customers_fix_2')).toBeVisible()
+  await expect(node(page, 'customers_fix_2')).toHaveClass(/selected/)
+  await expect(page.getByRole('complementary', { name: 'Step settings' })).toContainText('Formula')
+  await shot(page, '11-quality-canvas')
+
+  // Back on the dashboard: the customers fixes reach the revenue input too (it joins
+  // customers). Accept its negative revenue (refunds) as expected.
+  await viewButton(page, 'Dashboard').click()
+  const again = await qualityShown(page)
+  await again
+    .getByRole('group', { name: 'Input to check' })
+    .getByRole('button', { name: /^revenue/ })
+    .click()
+  await expect(again.locator('.q-issues')).not.toContainText('Empty values')
+  const negative = again.getByRole('listitem', { name: 'Negative numbers (revenue)' })
+  await negative.getByRole('button', { name: 'Accept as expected…' }).click()
+  await negative.getByLabel('Why is this expected?').fill('Refunds are negative')
+  await negative.getByLabel('Your name').fill('Tester')
+  await negative.getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect(negative).toContainText('Accepted as expected: “Refunds are negative” — Tester')
+  await expect(negative.getByRole('button', { name: 'Count it again' })).toBeVisible()
+  await expect(again.getByRole('region', { name: 'Validity' })).toContainText('100')
+  await shot(page, '11-quality-accepted')
+})
+
 test.describe('dark mode', () => {
   test.use({ colorScheme: 'dark' })
 
@@ -403,5 +537,10 @@ test.describe('dark mode', () => {
       .evaluate((el) => getComputedStyle(el).backgroundColor)
     expect(background).toBe('rgb(17, 19, 21)')
     await shot(page, '7b-dark-dashboard')
+    const quality = await qualityShown(page)
+    await quality.getByRole('button', { name: /^customers/ }).click()
+    await expect(quality.locator('.q-issues')).toContainText('Repeated values')
+    await scrollToTop(quality)
+    await shot(page, '7b-dark-quality')
   })
 })

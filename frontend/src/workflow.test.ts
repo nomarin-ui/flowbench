@@ -2,6 +2,8 @@ import { describe, expect, test } from 'vitest'
 
 import { toEdges, toNodes } from './canvasGraph.ts'
 import {
+  acceptIssue,
+  addFixStep,
   addStep,
   chainKey,
   connect,
@@ -11,6 +13,8 @@ import {
   emptyWorkflow,
   links,
   moveStep,
+  removeAcceptance,
+  removeFixStep,
   renameStep,
   type Workflow,
 } from './workflow.ts'
@@ -92,6 +96,14 @@ describe('edits', () => {
     const w2 = deleteStep(sample(), 'orders')
     expect(w2.layout).toEqual({})
     expect('left' in w2.steps.j).toBe(false)
+  })
+
+  test('renameStep keeps fix steps pointing at the step they fix', () => {
+    const w = sample()
+    const fix = { tool: 'filter', input: 'f', fixes: 'f', where: 'x > 0' }
+    const fixed = { ...w, steps: { ...w.steps, fix } }
+    expect(renameStep(fixed, 'f', 'completed').steps.fix.fixes).toBe('completed')
+    expect(renameStep(fixed, 'fix', 'fix_2').steps.fix_2.fixes).toBe('f')
   })
 
   test('renameStep updates references with and without ports', () => {
@@ -187,4 +199,105 @@ describe('canvas graph', () => {
     })
     expect(new Set(edges.map((e) => e.id)).size).toBe(edges.length)
   })
+})
+
+describe('data-quality edits', () => {
+  function board(): Workflow {
+    return {
+      ...emptyWorkflow('q'),
+      steps: {
+        customers: { tool: 'input', table: 'demo.sales.customers' },
+        orders: { tool: 'input', table: 'demo.sales.orders' },
+        j: { tool: 'join', left: 'orders', right: 'customers', keys: ['customer_id'] },
+        board: { tool: 'dashboard', inputs: ['j', 'customers'] },
+      },
+      layout: { customers: [100, 100], orders: [100, 300], j: [400, 200], board: [700, 200] },
+    }
+  }
+  const unique = {
+    tool: 'unique',
+    keys: ['email'],
+    keep: 'first',
+    order_by: { customer_id: 'asc' },
+  }
+  const fill = { tool: 'formula', set: { region: "COALESCE(region, 'Unknown')" } }
+
+  test('a fix step goes right after the input; every step that read it reads the fix', () => {
+    const { workflow, name } = addFixStep(board(), 'customers', unique)
+    expect(name).toBe('customers_fix_1')
+    expect(workflow.steps.customers_fix_1).toEqual({
+      tool: 'unique', input: 'customers', keys: ['email'], keep: 'first',
+      order_by: { customer_id: 'asc' }, fixes: 'customers',
+    }) // prettier-ignore
+    expect(workflow.steps.board.inputs).toEqual(['j', 'customers_fix_1'])
+    expect(workflow.steps.j.right).toBe('customers_fix_1')
+    expect(workflow.steps.j.left).toBe('orders')
+    // Placed below the input, not on top of another step.
+    expect(workflow.layout?.customers_fix_1).toEqual([140, 210])
+  })
+
+  test('a second fix chains after the first and fixes the same step', () => {
+    const first = addFixStep(board(), 'customers', unique)
+    const second = addFixStep(first.workflow, 'customers_fix_1', fill)
+    expect(second.name).toBe('customers_fix_2')
+    expect(second.workflow.steps.customers_fix_2).toMatchObject({
+      input: 'customers_fix_1',
+      fixes: 'customers',
+    })
+    expect(second.workflow.steps.customers_fix_1.input).toBe('customers')
+    expect(second.workflow.steps.board.inputs).toEqual(['j', 'customers_fix_2'])
+    expect(chainOf(second.workflow)).toEqual(['customers', 'customers_fix_1', 'customers_fix_2'])
+  })
+
+  test('a fix of a port reads that port; only refs to that port move', () => {
+    const w = board()
+    w.steps.board.inputs = ['j.left_unmatched', 'j']
+    const { workflow, name } = addFixStep(w, 'j.left_unmatched', fill)
+    expect(name).toBe('j_fix_1')
+    expect(workflow.steps.j_fix_1).toMatchObject({ input: 'j.left_unmatched', fixes: 'j' })
+    expect(workflow.steps.board.inputs).toEqual(['j_fix_1', 'j'])
+  })
+
+  test('removing a fix step puts its input back', () => {
+    const first = addFixStep(board(), 'customers', unique)
+    const second = addFixStep(first.workflow, 'customers_fix_1', fill)
+    const removed = removeFixStep(second.workflow, 'customers_fix_1')
+    expect('customers_fix_1' in removed.steps).toBe(false)
+    expect(removed.steps.customers_fix_2.input).toBe('customers')
+    expect(removed.steps.j.right).toBe('customers_fix_2')
+    const none = removeFixStep(removeFixStep(second.workflow, 'customers_fix_2'), 'customers_fix_1')
+    expect(none.steps).toEqual(board().steps)
+    expect(Object.keys(none.layout ?? {})).toEqual(Object.keys(board().layout ?? {}))
+  })
+
+  test('accepting writes quality.accept once per issue; removing cleans up', () => {
+    const one = acceptIssue(board(), 'customers', {
+      issue: 'empty:region', reason: 'Optional', by: '', date: '2026-12-10',
+    }) // prettier-ignore
+    expect(one.steps.customers.quality).toEqual({
+      accept: [{ issue: 'empty:region', reason: 'Optional', date: '2026-12-10' }],
+    })
+    const again = acceptIssue(one, 'customers', { issue: 'empty:region', reason: 'Really', by: 'Ann' })
+    const two = acceptIssue(again, 'customers', { issue: 'spaces:name', reason: 'Fine' })
+    expect((two.steps.customers.quality as { accept: unknown[] }).accept).toEqual([
+      { issue: 'empty:region', reason: 'Really', by: 'Ann' },
+      { issue: 'spaces:name', reason: 'Fine' },
+    ])
+    const fewer = removeAcceptance(two, ['customers_fix_1', 'customers'], 'empty:region')
+    expect((fewer.steps.customers.quality as { accept: unknown[] }).accept).toHaveLength(1)
+    const none = removeAcceptance(fewer, ['customers'], 'spaces:name')
+    expect(none.steps.customers).toEqual(board().steps.customers)
+    expect(removeAcceptance(none, ['customers'], 'nothing')).toBe(none)
+  }) // prettier-ignore
+
+  function chainOf(workflow: Workflow): string[] {
+    const chain = ['customers']
+    for (;;) {
+      const next = Object.entries(workflow.steps).find(
+        ([, c]) => c.fixes === 'customers' && c.input === chain[chain.length - 1],
+      )
+      if (!next) return chain
+      chain.push(next[0])
+    }
+  }
 })

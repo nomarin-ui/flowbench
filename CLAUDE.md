@@ -186,6 +186,25 @@ overruled. The alternatives are listed in `docs/overnight-report.md`.
 | N16 | **Server cache** (in memory, per API process): the last **64** answers, kept at most **10 min**, keyed on the dashboard step and the steps feeding it (not the layout or unrelated steps), the filters, `overview` and the data files' modification times. Answers with a failed tile aren't kept. The browser keeps its own cache (50 answers) and waits **300 ms** after a filter change. |
 | N17 | **URL hash** `#workflow=<saved name>&view=dashboard&step=<board>`: a reload or shared link reopens the saved workflow (not unsaved edits) and the view. Only saved workflows get a name in the hash. |
 
+### Phase 2b (data quality), branch `phase-2b-data-quality`
+
+Plan approved 2026-12-10 with Q1 (a) Unique tool, Q2 (b) optional `fixes: <step>` field, Q3 two
+new endpoints, Q4 plant ~15 orders before signup, Q5 (a) severity points + % of rows, plus
+"accept as expected" (storage format pending approval) and a wide-table test. The quality view
+lives **inside the existing dashboard** (replacing its data-quality panel), not in a separate tab.
+
+| # | Decision |
+| --- | --- |
+| N18 | **Checks and thresholds** as listed in the docstring of `app/engine/quality.py` (13 checks over completeness, uniqueness, validity, consistency). Repeated values are only checked in ids (≥ 99 % distinct) and identifier-like text (email, phone, code, sku, `*_number`; ≥ 90 % distinct), not in names (241 demo customers share a name legitimately). Blank text counts as empty. A value counts once per dimension (percentage > negative > far out). Issue ids are `kind:columns`, stable across runs. |
+| N19 | **Queries per step:** one profile aggregate (`SUM(CASE WHEN … THEN 1 ELSE 0 END)` per check, `APPROX_QUANTILE` → `PERCENTILE_APPROX` on Databricks), one detail aggregate only for windows (repeated values, duplicate rows), quartile fences and links to other steps, one small GROUP BY per column with spelling variants, and one query for heat-map cells with two problems. Windows are skipped when the profile proves there can't be repeats (a unique column). Steps run side by side (`max_parallel`). Demo: all 7 tables in about 1.2 s. |
+| N20 | **Fix configs:** Formula for empty text ('Unknown'), spaces (TRIM) and spellings (CASE); Filter for empty numbers/dates, negatives, percentages, odd dates and date order within a row; Unique for duplicate rows and repeated ids/identifiers (keep first, lowest id); none for far-out numbers, cross-step date order and missing references (source advice only). |
+| D40 | *(approved 2026-12-10)* **Quality score:** per dimension 100 − the points of its most severe issue (high 15, medium 5, low 1) − the % of checked values (rows × checked columns) with a problem; **overall = the weakest dimension**; bands 90 / 70. Explained as "The score is the weakest of the four areas; each area loses points for how bad its worst problem is and for how much of the data is affected." The 60-column table in `test_quality.py` is the regression test (50.2, or 84.8 with its optional columns accepted). |
+| D41 | *(approved 2026-12-10)* **Format v1 additions on every step:** `fixes: <step>` (that step must feed it; renaming keeps it) and `quality: {accept: [{issue, reason, by?, date?}]}` (`date` not `on`; dates always quoted, unquoted rejected; the same issue once). Unused acceptances are reported (`unused_accepted`), never ignored. A step with `quality` is written in block style, one line per acceptance. |
+| D42 | *(approved 2026-12-10)* Quality leaves `/api/dashboard`; it comes from `POST /api/quality` and `POST /api/quality/rows`, shown in a quality section **inside the dashboard**. |
+| D43 | *(approved 2026-12-10, Q1)* **Unique tool**: `{tool: unique, input, keys, keep: first|last, order_by}`, ports `unique` (default, `U`) and `duplicates` (`D`); `ROW_NUMBER() OVER (PARTITION BY keys ORDER BY order_by)` in a subquery (no QUALIFY, for portability); without `order_by` ordered by all columns so results are stable. Palette group Prepare. |
+| N21 | **Quality section UI** (`QualitySection.tsx`, below the highlights, not dimmed by filter changes): an input switch, the overall score with a bar (status colour + icon + label, ticks at 70/90) and before/after the fix steps, four area cards with **How is this calculated?** (the D40 sentence, the area's own sum, its checks), a heat map and the issues by impact side by side, and the affected rows (first 200) under them. **Heat map** (ECharts heatmap + a hidden piecewise visualMap): a row per column (whole-row checks as "(whole row)"), a column per area; colour = worst severity on one **ordinal blue ramp** (light 250/500/650, dark 600/400/200 of the reference palette, validated with `--ordinal`), text = % of rows always ("<0,1%" for tiny shares, "–" not checked, "accepted"); every text colour ≥ 4.5:1 on its fill. Severity tags in the issue list use the same fills. Checks in `/api/quality` carry a `title`. |
+| N22 | **Quality actions** change the workflow in the browser (unsaved until Save; pure functions in `workflow.ts`). **Add fix step** inserts `<fixed step>_fix_<n>` = the suggested config + `input: <the dashboard input>` + `fixes: <the step the chain fixes>`, right after the input, and rewires **every** step that read that input (also joins, so the fix reaches other inputs built on it); a second fix chains after the first. Undo / **Remove** put the input back. **Accept as expected** asks a reason (required) and a name (remembered in `localStorage`), writes `quality.accept` on the step the chain fixes with today's date; the acceptances of a chain are those of that step and its fix steps together (backend `acceptances()`), so adding or removing fixes keeps them. **Copy for the data owner** copies title, explanation, advice and up to 5 example rows (`/api/quality/rows`, limit 5); if the clipboard refuses, the text is shown to copy by hand. **Review on canvas** opens the Workflow view with the step selected. Issue list items are named `title (columns)`. |
+
 ## Notes and gotchas
 
 - **DuckDB 2.0:** relations (`con.sql(...)`) no longer have `fetchone()`/`fetchall()` caching;
@@ -228,8 +247,8 @@ overruled. The alternatives are listed in `docs/overnight-report.md`.
 
 ## Scope
 
-- Current phase: **Phase 2 (dashboard)**, on branch `phase-2-dashboard`. Phase 1 is merged
-  into `main`.
+- Current phase: **Phase 2b (data quality)**, on branch `phase-2b-data-quality` (made from
+  `phase-2-dashboard`, which is not merged yet). Phase 1 is merged into `main`.
 - Do **not** start Phase 3 (Databricks, Entra ID) or anything later until explicitly told.
 
 ## Folder layout
@@ -248,7 +267,9 @@ flowbench/
 │   │   ├── demo_data.py  # seeded demo data generator (npm run demo-data)
 │   │   ├── engine/       # workflow.py (format, YAML), graph.py (checks, order),
 │   │   │                 # expressions.py, columns.py, planner.py, compiler.py,
-│   │   │                 # runner.py (preview + profile), tools/ (one module per tool)
+│   │   │                 # runner.py (preview + profile), tools/ (one module per tool),
+│   │   │                 # dashboard.py + insights.py (dashboard numbers, highlights),
+│   │   │                 # quality.py (data-quality checks, scores, fixes), numbers.py
 │   │   └── targets/      # execution targets: base.py (interface), duckdb_target.py
 │   └── tests/
 ├── frontend/             # Vite React-TS app
@@ -264,7 +285,10 @@ flowbench/
 │                         # Dashboard.tsx (dashboard screen), Chart.tsx + chartOptions.ts (ECharts),
 │                         # dashboard.ts (suggestions, filters, URL hash), useDashboard.ts (fetch,
 │                         # 300 ms wait, cache), numbers.ts (+ format-cases.json, shared with the
-│                         # backend's numbers.py), useDarkMode.ts; tests as *.test.ts(x)
+│                         # backend's numbers.py), useDarkMode.ts;
+│                         # QualitySection.tsx (data quality in the dashboard), Heatmap.tsx,
+│                         # quality.ts (labels, heat-map options, copy text), useQuality.ts;
+│                         # tests as *.test.ts(x)
 ├── docs/architecture.md
 ├── scripts/              # check-ports.mjs (strict dev ports), stop.mjs (npm run stop)
 ├── workflows/            # workflow YAML files (Phase 1, D6)

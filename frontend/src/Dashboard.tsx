@@ -1,5 +1,6 @@
-// The Dashboard screen: filters, KPI tiles, charts, highlights, data quality and the detail
-// table of one dashboard step. Every tile has its own loading, empty and error state.
+// The Dashboard screen: filters, KPI tiles, charts, highlights, the detail table and the
+// data-quality section (QualitySection.tsx) of one dashboard step. Every tile has its own
+// loading, empty and error state.
 
 import { useState, type ReactNode } from 'react'
 
@@ -17,6 +18,7 @@ import {
 import { DataGrid } from './DataGrid.tsx'
 import { formatChange, formatValue } from './numbers.ts'
 import { useDarkMode } from './useDarkMode.ts'
+import { QualitySection } from './QualitySection.tsx'
 import { useDashboard } from './useDashboard.ts'
 import type { Workflow } from './workflow.ts'
 
@@ -33,9 +35,20 @@ interface DashboardProps {
   step: string
   dashboards: string[]
   onStep: (step: string) => void
+  /** Change the workflow (the data-quality fixes and acceptances). */
+  onChange?: (workflow: Workflow) => void
+  /** Show a step on the canvas. */
+  onReview?: (step: string) => void
 }
 
-export function Dashboard({ workflow, step, dashboards, onStep }: DashboardProps) {
+export function Dashboard({
+  workflow,
+  step,
+  dashboards,
+  onStep,
+  onChange,
+  onReview,
+}: DashboardProps) {
   const dark = useDarkMode()
   const [filters, setFilters] = useState<DashboardFilters>(NO_FILTERS)
   const { data, stale, loading, error, overview } = useDashboard(workflow, step, filters)
@@ -120,35 +133,39 @@ export function Dashboard({ workflow, step, dashboards, onStep }: DashboardProps
           </section>
         )}
 
-        <div className="dash-row">
-          <Card title="Highlights" className="highlights">
-            <TileState
-              loading={!data && !error}
-              error={data ? null : error}
-              empty={data !== null && data.highlights.length === 0}
-              emptyText="Nothing stands out for this filter."
-            >
-              <ul>
-                {data?.highlights.map((h, i) => (
-                  <li key={i}>
-                    <span className={`rule rule-${h.rule}`}>{RULE_NAMES[h.rule] ?? h.rule}</span>
-                    <span>{h.text}</span>
-                    <details className="why">
-                      <summary>Why?</summary>
-                      {h.why}
-                    </details>
-                  </li>
-                ))}
-              </ul>
-            </TileState>
-          </Card>
-          <Card title="Data quality" note="All rows, filters not applied" className="quality">
-            <TileState loading={!overview && !error} error={overview ? null : error} empty={false}>
-              {overview && <Quality data={overview} locale={locale} />}
-            </TileState>
-          </Card>
-        </div>
+        <Card title="Highlights" className="highlights">
+          <TileState
+            loading={!data && !error}
+            error={data ? null : error}
+            empty={data !== null && data.highlights.length === 0}
+            emptyText="Nothing stands out for this filter."
+          >
+            <ul>
+              {data?.highlights.map((h, i) => (
+                <li key={i}>
+                  <span className={`rule rule-${h.rule}`}>{RULE_NAMES[h.rule] ?? h.rule}</span>
+                  <span>{h.text}</span>
+                  <details className="why">
+                    <summary>Why?</summary>
+                    {h.why}
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </TileState>
+        </Card>
+      </div>
 
+      <QualitySection
+        workflow={workflow}
+        step={step}
+        locale={locale}
+        dark={dark}
+        onChange={onChange}
+        onReview={onReview}
+      />
+
+      <div className={stale ? 'dash-body stale' : 'dash-body'}>
         {workflow.steps[step]?.table !== undefined && (
           <Card
             title="Rows"
@@ -376,50 +393,5 @@ function FilterBar({
         </span>
       )}
     </section>
-  )
-}
-
-function Quality({ data, locale }: { data: DashboardOut; locale: string }) {
-  return (
-    <div className="quality-list">
-      {data.quality.map((report) => {
-        const flagged = report.columns.filter((c) => c.empty > 0 || c.problems.length > 0)
-        return (
-          <div key={report.source}>
-            <h3>
-              {report.source}{' '}
-              <span className="muted">
-                {formatValue(report.row_count, 'number', locale)} rows ·{' '}
-                {report.duplicate_rows === 0
-                  ? 'no duplicate rows'
-                  : `${formatValue(report.duplicate_rows, 'number', locale)} duplicate rows`}
-              </span>
-            </h3>
-            {flagged.length === 0 ? (
-              <p className="muted">No problems found.</p>
-            ) : (
-              <ul>
-                {flagged.map((c) => (
-                  <li key={c.column}>
-                    <code>{c.column}</code>
-                    <ul>
-                      {c.empty > 0 && (
-                        <li>
-                          {formatValue(c.empty, 'number', locale)} empty (
-                          {formatValue(c.empty / report.row_count, 'percent', locale)})
-                        </li>
-                      )}
-                      {c.problems.map((p, i) => (
-                        <li key={i}>{p}</li>
-                      ))}
-                    </ul>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )
-      })}
-    </div>
   )
 }

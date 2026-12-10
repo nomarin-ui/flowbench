@@ -57,6 +57,7 @@ step's default port (listed first below).
 | `union` | `mode`: `by_name` (default) or `by_position` | `inputs` (list, 2 or more) | `out` |
 | `summarize` | `group_by` (list), `measures` (map output name → `{function: column}`) | `input` | `out` |
 | `sort` | `by` (ordered map column → `asc` / `desc`) | `input` | `out` |
+| `unique` | `keys` (list), `keep`: `first` (default) or `last`, `order_by` (ordered map column → `asc` / `desc`, optional) | `input` | `unique`, `duplicates` |
 | `dashboard` | `title`, `date`, `filters`, `kpis`, `charts`, `table` (all optional, see below) | `inputs` (list, 1 or more) | none |
 
 ### Rules per tool
@@ -87,6 +88,12 @@ step's default port (listed first below).
 - **dashboard**: an end point; no step can read from it and it is not part of a run. Its
   numbers are aggregates calculated where the data lives, for the current dashboard filters.
   See [Dashboard](#dashboard) below.
+- **unique**: one row per combination of `keys` (empty values count as a value) goes to
+  `unique`, the other rows to `duplicates`, so no row is lost. `keep: first` keeps the first
+  row in the `order_by` order, `last` the last one. Without `order_by`, rows are ordered by all
+  their columns, so the result is the same on every run. Example:
+  `{tool: unique, input: customers, keys: [email], order_by: {customer_id: asc}}` keeps the
+  customer with the lowest id per e-mail.
 - **sort**: NULLs sort last. The order applies to this step's output; later steps do not
   guarantee they keep it.
 
@@ -190,6 +197,33 @@ Individual steps whose own inputs are all fine can still be previewed.
   `filters`); `sum` and `avg` need a number column.
 - Written one line per field and per widget (rather than one line per step), so changes show
   up clearly in Git.
+
+### Data-quality fields (any step)
+
+Two optional fields that every step may have. Format version stays 1.
+
+```yaml
+  customers:
+    tool: input
+    table: demo.sales.customers
+    quality:
+      accept:                    # issues accepted as expected: shown, but not counted
+      - {issue: "empty:fax", reason: Fax is optional, by: Nick, date: "2026-12-10"}
+      - {issue: "negative:amount", reason: Refunds are negative}
+  fix_region: {tool: formula, input: customers, fixes: customers, set: {region: "COALESCE(NULLIF(TRIM(region), ''), 'Unknown')"}}
+```
+
+- **`fixes: <step>`** marks a step added to fix the data of another step (here
+  `customers`). That step must feed it, directly or through other fix steps. The dashboard's
+  data-quality section uses it to show the score before (`customers`) and after (the last
+  fix step). Renaming steps keeps it working.
+- **`quality.accept`**: each entry names an issue by its id, `check:column(s)` as the
+  data-quality section shows it (e.g. `empty:fax`, `negative:amount`), with a `reason`
+  (required) and optionally `by` and `date` (`YYYY-MM-DD`, always quoted: an unquoted date is
+  rejected). The key is `date`, not `on` (YAML 1.1 reads a bare `on` as a boolean). An
+  acceptance whose issue no longer matches any check (e.g. the column was renamed) is shown
+  as unused, with a warning, never silently ignored.
+- A step with `quality` is written one line per field and per accepted issue.
 
 ### Not yet supported
 

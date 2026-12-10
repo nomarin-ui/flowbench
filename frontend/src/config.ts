@@ -29,6 +29,7 @@ export const FORM_FIELDS: Record<string, string[]> = {
   filter: ['where'],
   formula: ['set'],
   sort: ['by'],
+  unique: ['keys', 'keep', 'order_by'],
   join: ['keys'],
   union: ['mode', 'inputs'],
   summarize: ['group_by', 'measures'],

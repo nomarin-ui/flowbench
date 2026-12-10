@@ -761,6 +761,19 @@ button.link {
   --dash-bg: #f3f5f8;
   --card: #ffffff;
   --card-line: #dde2e8;
+  /* Data quality: the heat map's ordinal ramp (quality.ts) and the status colours of the
+     score bands, which always come with an icon and a label. */
+  --heat-none: #f1f3f6;
+  --heat-low: #84b9f3;
+  --heat-medium: #2370cd;
+  --heat-high: #0f4a96;
+  --ink-low: #1f2933;
+  --ink-medium: #ffffff;
+  --ink-high: #ffffff;
+  --good: #0aac23;
+  --attention: #fbb315;
+  --poor: #dc3c3d;
+  --meter-track: #e6e9ee;
   grid-column: 1 / -1;
   overflow: auto;
   padding: 16px 20px 32px;
@@ -779,6 +792,14 @@ button.link {
   --muted: #a7adb5;
   --accent: #5aa2f0;
   --error: #ff8a80;
+  --heat-none: #232629;
+  --heat-low: #1757ac;
+  --heat-medium: #338ced;
+  --heat-high: #9dc8f7;
+  --ink-low: #ffffff;
+  --ink-medium: #191919;
+  --ink-high: #191919;
+  --meter-track: #33373d;
 }
 
 .dash-header {
@@ -964,8 +985,7 @@ button.link {
   gap: 14px;
 }
 
-.highlights ul,
-.quality-list ul {
+.highlights ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1010,21 +1030,6 @@ button.link {
   width: max-content;
 }
 
-.quality-list h3 {
-  margin: 8px 0 4px;
-  font-size: 14px;
-}
-
-.quality-list > div > ul > li {
-  padding: 3px 0;
-}
-
-.quality-list ul ul {
-  padding-left: 16px;
-  list-style: disc;
-  color: var(--text);
-}
-
 .table-card .grid-scroll,
 .table-card .data-grid {
   max-height: 320px;
@@ -1059,4 +1064,448 @@ button.link {
   justify-content: center;
   gap: 8px;
   color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- data quality */
+
+.dashboard > .quality {
+  margin: 14px 0;
+}
+
+.dash-card h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.q-body {
+  display: grid;
+  gap: 14px;
+}
+
+.q-body.stale {
+  opacity: 0.6;
+}
+
+.q-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.q-inputs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.q-inputs button[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+
+.q-top {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 3fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.q-score,
+.q-dim {
+  border: 1px solid var(--card-line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.q-score p,
+.q-dim p {
+  margin: 4px 0;
+}
+
+.q-score-value {
+  font-size: 34px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.q-score-value .muted {
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.q-progress {
+  font-weight: 600;
+}
+
+.q-dims {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.q-dim-score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.q-dim-score .q-band {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.q-dim-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* The bar: status colour fill, ticks at the band limits 70 and 90. */
+.q-meter {
+  position: relative;
+  height: 8px;
+  margin: 6px 0;
+  border-radius: 4px;
+  background: var(--meter-track);
+}
+
+.q-meter > div {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--muted);
+}
+
+.q-mark {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 12px;
+  background: var(--card);
+}
+
+.band-good .q-meter > div,
+.q-dim:has(.band-good) .q-meter > div {
+  background: var(--good);
+}
+
+.band-attention .q-meter > div,
+.q-dim:has(.band-attention) .q-meter > div {
+  background: var(--attention);
+}
+
+.band-poor .q-meter > div,
+.q-dim:has(.band-poor) .q-meter > div {
+  background: var(--poor);
+}
+
+.q-band {
+  white-space: nowrap;
+}
+
+.q-band [aria-hidden='true'],
+.q-inputs .q-band {
+  display: inline-block;
+  min-width: 1.3em;
+  border-radius: 999px;
+  padding: 0 5px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.q-band.band-good [aria-hidden='true'],
+.q-inputs .band-good {
+  background: var(--good);
+  color: #ffffff;
+}
+
+.q-band.band-attention [aria-hidden='true'],
+.q-inputs .band-attention {
+  background: var(--attention);
+  color: #1f2933;
+}
+
+.q-band.band-poor [aria-hidden='true'],
+.q-inputs .band-poor {
+  background: var(--poor);
+  color: #ffffff;
+}
+
+.q-how {
+  font-size: 13px;
+}
+
+.q-how summary,
+.q-fix summary {
+  cursor: pointer;
+  color: var(--accent);
+  width: max-content;
+}
+
+.q-sum {
+  font-variant-numeric: tabular-nums;
+}
+
+.q-checks {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.q-checks li {
+  padding: 1px 0;
+}
+
+.q-check {
+  display: inline-block;
+  width: 1.4em;
+  font-weight: 700;
+}
+
+.q-check-issue {
+  color: var(--error);
+}
+
+.q-warning {
+  border: 1px solid var(--attention);
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.q-warning ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.q-main {
+  display: grid;
+  grid-template-columns: minmax(380px, 1fr) minmax(0, 1.3fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.q-heat-scroll {
+  max-height: 480px;
+  overflow: auto;
+}
+
+.q-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.q-swatch,
+.q-sev {
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+.q-swatch.none {
+  background: var(--heat-none);
+  color: var(--text);
+}
+
+.q-swatch.low,
+.q-sev-low {
+  background: var(--heat-low);
+  color: var(--ink-low);
+}
+
+.q-swatch.medium,
+.q-sev-medium {
+  background: var(--heat-medium);
+  color: var(--ink-medium);
+}
+
+.q-swatch.high,
+.q-sev-high {
+  background: var(--heat-high);
+  color: var(--ink-high);
+}
+
+.q-sev {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-size: 11px;
+}
+
+.q-issues ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.q-issue {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--card-line);
+}
+
+.q-issue:last-child {
+  border-bottom: 0;
+}
+
+.q-issue.accepted {
+  opacity: 0.75;
+}
+
+.q-issue p {
+  margin: 4px 0;
+}
+
+.q-issue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.q-accepted {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.q-fix {
+  font-size: 13px;
+}
+
+.q-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.q-actions button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.q-rows header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.q-rows .grid-scroll,
+.q-rows .data-grid {
+  max-height: 320px;
+}
+
+.q-actions button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.dashboard.dark .q-actions button.primary {
+  color: #111315;
+}
+
+.q-actions button:disabled {
+  opacity: 0.6;
+}
+
+.q-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  border: 1px solid var(--accent);
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: 6px 12px;
+}
+
+.q-notice span {
+  flex: 1 1 50%;
+}
+
+.q-notice button:not(.link) {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.q-fixes {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.q-fixes li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.q-warning li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.q-accept-open {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.q-accept {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--card-line);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.q-accept label {
+  display: grid;
+  gap: 2px;
+}
+
+.q-accept input,
+.q-manual textarea {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+.q-accept p {
+  margin: 0;
+}
+
+.q-manual {
+  flex-basis: 100%;
+}
+
+.q-manual textarea {
+  width: 100%;
+  box-sizing: border-box;
 }

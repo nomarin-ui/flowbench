@@ -394,10 +394,7 @@ def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) ->
     assert data["date_range"][0] >= "2026-01-01"
     assert "has the highest total revenue" in data["highlights"][0]["text"]
     assert data["highlights"][0]["rule"] == "top" and data["locale"] == "nl-NL"
-    (quality,) = data["quality"]
-    assert quality["source"] == "this_year" and quality["row_count"] == data["table"]["row_count"]
-    region = next(c for c in quality["columns"] if c["column"] == "region")
-    assert region["empty"] > 0  # the demo data has customers without a region
+    assert "quality" not in data  # see /api/quality
 
     filtered = client.post("/api/dashboard", json={
         "workflow": workflow, "step": "board", "overview": False,
@@ -410,7 +407,6 @@ def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) ->
     north_total = sum(p[1] for p in filtered["charts"][1]["points"])
     assert north_total == pytest.approx(filtered["kpis"][0]["value"])
     assert filtered["filter_options"] == [] and filtered["date_range"] is None
-    assert filtered["quality"] == []
 
 
 @pytest.mark.parametrize(
@@ -497,3 +493,165 @@ def test_dashboard_cache_forgets_old_answers() -> None:
     expired = DashboardCache(ttl_s=0)
     expired.put("a", a)
     assert expired.get("a") is None
+
+
+# ---------------------------------------------------------------- data quality
+
+
+def quality_workflow() -> dict[str, Any]:
+    """The example workflow with a dashboard on its three inputs."""
+    workflow = example()
+    workflow["steps"]["board"] = {"tool": "dashboard", "inputs": ["lines", "orders", "customers"]}
+    return workflow
+
+
+def test_quality_of_the_dashboards_inputs_finds_the_demo_problems(client: TestClient) -> None:
+    response = client.post("/api/quality", json={"workflow": quality_workflow(), "step": "board"})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["explanation"].startswith("The score is the weakest of the four areas")
+    assert data["points"] == {"high": 15, "medium": 5, "low": 1}
+    by_input = {i["input"]: i for i in data["inputs"]}
+    assert list(by_input) == ["lines", "orders", "customers"]
+    ids = {name: {i["id"] for i in q["after"]["issues"]} for name, q in by_input.items()}
+    assert ids == {
+        "lines": {"negative:quantity", "percent_range:discount"},
+        "orders": {"reference_date_order:order_date,customer_id"},
+        "customers": {"empty:region", "repeated_identifier:email"},
+    }
+    lines = by_input["lines"]["after"]
+    assert lines["source"] == "demo.sales.order_lines" and by_input["lines"]["before"] is None
+    assert lines["score"] == min(d["score"] for d in lines["dimensions"] if d["checked"])
+    negative = next(i for i in lines["issues"] if i["id"] == "negative:quantity")
+    assert negative["severity"] == "high" and negative["fix"]["tool"] == "filter"
+    cell = next(c for c in lines["cells"]
+                if (c["column"], c["dimension"]) == ("quantity", "validity"))  # fmt: skip
+    assert cell["affected"] == negative["affected"] and cell["severity"] == "high"
+    check = next(c for c in lines["checks"] if c["id"] == "negative:quantity")
+    assert check["title"] == "Negative numbers" and check["status"] == "issue"
+
+
+def test_quality_shows_before_and_after_fix_steps(client: TestClient) -> None:
+    workflow = quality_workflow()
+    workflow["steps"]["fix_1"] = {"tool": "filter", "input": "lines", "fixes": "lines",
+                                  "where": "quantity >= 0 OR quantity IS NULL"}  # fmt: skip
+    workflow["steps"]["fix_2"] = {
+        "tool": "filter",
+        "input": "fix_1",
+        "fixes": "lines",
+        "where": "discount BETWEEN 0 AND 1 OR discount IS NULL",
+    }
+    workflow["steps"]["board"]["inputs"][0] = "fix_2"
+    data = client.post("/api/quality", json={"workflow": workflow, "step": "board"}).json()
+    fixed = data["inputs"][0]
+    assert (fixed["input"], fixed["fixes"]) == ("fix_2", ["fix_1", "fix_2"])
+    assert fixed["before"]["step"] == "lines" and fixed["before"]["score"] < 100
+    assert fixed["after"]["issues"] == [] and fixed["after"]["score"] == 100
+
+
+def test_accepted_and_unused_acceptances_are_reported(client: TestClient) -> None:
+    workflow = quality_workflow()
+    workflow["steps"]["customers"]["quality"] = {"accept": [
+        {"issue": "empty:region", "reason": "Region is optional", "by": "Nick",
+         "date": "2026-12-10"},
+        {"issue": "empty:fax", "reason": "No such column any more"},
+    ]}  # fmt: skip
+    data = client.post("/api/quality", json={"workflow": workflow, "step": "board"}).json()
+    customers = data["inputs"][2]["after"]
+    region = next(i for i in customers["issues"] if i["id"] == "empty:region")
+    assert region["accepted"] == {"issue": "empty:region", "reason": "Region is optional",
+                                  "by": "Nick", "date": "2026-12-10"}  # fmt: skip
+    assert next(d for d in customers["dimensions"] if d["name"] == "completeness")["score"] == 100
+    assert customers["unused_accepted"] == [
+        {"issue": "empty:fax", "reason": "No such column any more", "by": None, "date": None}
+    ]
+
+
+def test_acceptances_of_the_fixed_step_count_after_its_fix_steps(client: TestClient) -> None:
+    workflow = quality_workflow()
+    workflow["steps"]["customers"]["quality"] = {
+        "accept": [{"issue": "empty:region", "reason": "Region is optional"}]
+    }
+    workflow["steps"]["customers_fix_1"] = {
+        "tool": "unique", "input": "customers", "keys": ["email"],
+        "order_by": {"customer_id": "asc"}, "fixes": "customers",
+    }  # fmt: skip
+    workflow["steps"]["board"]["inputs"][2] = "customers_fix_1"
+    data = client.post("/api/quality", json={"workflow": workflow, "step": "board"}).json()
+    fixed = data["inputs"][2]
+    for report in (fixed["after"], fixed["before"]):
+        region = next(i for i in report["issues"] if i["id"] == "empty:region")
+        assert region["accepted"]["reason"] == "Region is optional"
+        assert report["unused_accepted"] == []
+    assert fixed["after"]["score"] == 100 and fixed["before"]["score"] < 100
+
+
+def test_quality_rows_are_the_affected_rows(client: TestClient) -> None:
+    workflow = quality_workflow()
+
+    def rows(**body: Any) -> Any:
+        return client.post("/api/quality/rows",
+                           json={"workflow": workflow, "step": "board", **body})  # fmt: skip
+
+    response = rows(input="lines", issues=["negative:quantity"])
+    assert response.status_code == 200, response.text
+    data = response.json()
+    quantity = [c["name"] for c in data["columns"]].index("quantity")
+    assert data["rows"] and all(row[quantity] < 0 for row in data["rows"])
+    assert data["row_count"] == len(data["rows"]) and not data["truncated"]
+    both = rows(input="lines", issues=["negative:quantity", "percent_range:discount"]).json()
+    assert both["row_count"] > data["row_count"]
+    limited = rows(input="lines", issues=["negative:quantity", "percent_range:discount"], limit=1)
+    assert limited.json()["truncated"] and len(limited.json()["rows"]) == 1
+    # Duplicates: the repeat, not the first one.
+    emails = rows(input="customers", issues=["repeated_identifier:email"]).json()
+    assert emails["row_count"] == next(
+        i["affected"] for i in client.post("/api/quality", json={
+            "workflow": workflow, "step": "board"}).json()["inputs"][2]["after"]["issues"]
+        if i["id"] == "repeated_identifier:email"
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"input": "nope", "issues": ["empty:x"]}, "'nope' is not an input of 'board'"),
+        ({"input": "lines", "issues": ["empty:nope"]}, "no such issue: empty:nope"),
+        ({"input": "lines", "issues": ["negative:quantity"], "before": True},
+         "'lines' has no fix steps"),
+    ],
+)  # fmt: skip
+def test_quality_rows_rejects_unknown_inputs_and_issues(
+    client: TestClient, body: dict, message: str
+) -> None:
+    response = client.post(
+        "/api/quality/rows", json={"workflow": quality_workflow(), "step": "board", **body}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["issues"][0]["message"] == message
+
+
+def test_quality_needs_a_dashboard_step(client: TestClient) -> None:
+    response = client.post("/api/quality", json={"workflow": quality_workflow(), "step": "lines"})
+    assert response.status_code == 422
+    assert "is not a dashboard" in response.json()["detail"]["issues"][0]["message"]
+
+
+def test_quality_is_cached(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    execute = DuckDBTarget.execute
+
+    def counted(self: DuckDBTarget, sql: str, max_rows: int, timeout_s: float) -> Any:
+        calls.append(sql)
+        return execute(self, sql, max_rows, timeout_s)
+
+    monkeypatch.setattr(DuckDBTarget, "execute", counted)
+    body = {"workflow": quality_workflow(), "step": "board"}
+    first = client.post("/api/quality", json=body).json()
+    queries = len(calls)
+    assert queries > 0
+    assert client.post("/api/quality", json=body).json() == first and len(calls) == queries
+    # The rows of an issue reuse the cached profile: one query.
+    client.post("/api/quality/rows", json={**body, "input": "lines",
+                                           "issues": ["negative:quantity"]})  # fmt: skip
+    assert len(calls) == queries + 1

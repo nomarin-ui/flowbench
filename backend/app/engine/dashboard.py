@@ -109,7 +109,6 @@ class DashboardData:
     filter_options: list[FilterOptions] = field(default_factory=list)
     date_range: tuple[Any, Any] | None = None
     highlights: list[Any] = field(default_factory=list)  # insights.Highlight
-    quality: list[Any] = field(default_factory=list)
 
 
 class Sources:
@@ -218,11 +217,11 @@ def dashboard_data(
     timeout_s: float,
 ) -> DashboardData:
     """Everything the dashboard shows for these filters. ``overview`` adds what doesn't depend
-    on the filters: filter lists, the date range and the data-quality panel.
+    on the filters: the filter lists and the date range.
 
     The tile, chart, table and overview queries run side by side, up to the target's
     ``max_parallel``. A failing KPI, chart or table query is reported on that tile only."""
-    from app.engine.insights import chart_highlights, quality_of  # uses this module's helpers
+    from app.engine.insights import chart_highlights  # uses this module's helpers
 
     dash = dashboard_plan(plan, step)
     config = plan.checked.steps[step]
@@ -243,10 +242,6 @@ def dashboard_data(
         if overview:
             option_jobs = [pool.submit(filter_options, sources, name) for name in dash.filters]
             range_job = pool.submit(date_range, sources)
-            today = dt.date.today()
-            quality_jobs = [
-                pool.submit(quality_of, sources, index, today) for index in range(len(sources.refs))
-            ]  # fmt: skip
         for job in kpi_jobs:
             job.result()
         data.charts = [
@@ -265,7 +260,6 @@ def dashboard_data(
         if overview:
             data.filter_options = [job.result() for job in option_jobs]
             data.date_range = range_job.result()
-            data.quality = [job.result() for job in quality_jobs]
     return data
 
 
