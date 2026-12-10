@@ -1051,3 +1051,12 @@ button.link {
 .tile-error {
   color: var(--error);
 }
+
+.dashboard-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+}

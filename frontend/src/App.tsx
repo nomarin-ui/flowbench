@@ -1,12 +1,11 @@
 import './App.css'
 
 import { ReactFlowProvider } from '@xyflow/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
 import { api, ApiError, type PlanOut, type TableOut, type WorkflowSummary } from './api.ts'
 import { Canvas } from './Canvas.tsx'
 import { ConfigPanel } from './ConfigPanel.tsx'
-import { Dashboard } from './Dashboard.tsx'
 import { readHash, writeHash } from './dashboard.ts'
 import { GettingStarted } from './GettingStarted.tsx'
 import { Palette } from './Palette.tsx'
@@ -37,6 +36,9 @@ function hintDismissed(): boolean {
     return false
   }
 }
+
+// The dashboard (and ECharts) loads only when it is first opened.
+const Dashboard = lazy(() => import('./Dashboard.tsx').then((m) => ({ default: m.Dashboard })))
 
 function App() {
   const [workflow, setWorkflow] = useState<Workflow>(() => emptyWorkflow())
@@ -347,13 +349,21 @@ function App() {
         </button>
       </header>
       {view === 'dashboard' && shownDashboard ? (
-        <Dashboard
-          key={shownDashboard}
-          workflow={workflow}
-          step={shownDashboard}
-          dashboards={dashboards}
-          onStep={setDashboardStep}
-        />
+        <Suspense
+          fallback={
+            <main className="dashboard-loading">
+              <span className="spinner" /> Loading the dashboard…
+            </main>
+          }
+        >
+          <Dashboard
+            key={shownDashboard}
+            workflow={workflow}
+            step={shownDashboard}
+            dashboards={dashboards}
+            onStep={setDashboardStep}
+          />
+        </Suspense>
       ) : (
         <>
           <Palette onAdd={addFromPalette} />

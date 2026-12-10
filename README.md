@@ -63,6 +63,24 @@ instead of picking another port. `npm run stop` stops leftover Flowbench servers
 - **Delete:** select a step or connection and press Delete (or use *Delete step*).
 - **Open / Save:** workflow files live in `workflows/` (e.g. `revenue-by-region.yaml`).
 
+## Dashboards
+
+A **Dashboard** step (palette group *Output*) turns one or more steps into KPI tiles, charts,
+highlights, a data-quality panel and an optional table. Try it with `revenue-dashboard`:
+
+1. **Open… → revenue-dashboard**, click the **board** step, then **Open dashboard** (or the
+   **Dashboard** button in the top bar).
+2. **Filter:** pick a date range, choose values in the filter menus, or click a bar. Filters show
+   as chips; ✕ removes one. Going back to an earlier filter is instant (cached).
+3. **Highlights** say what stands out and, under *Why?*, which rule found it. **Data quality**
+   lists empty values, duplicates, odd numbers and dates per input (all rows, not filtered).
+4. **Settings** (click the board step in the Workflow view): number locale, date column and
+   period, filters, tiles and charts with their format (number, € currency, percent) and chart
+   type. *Suggest tiles and charts from the data* fills in a first version.
+
+The dashboard follows your system's dark mode. The URL keeps the saved workflow and the view
+(`#workflow=revenue-dashboard&view=dashboard&step=board`), so a reload comes back to it.
+
 ## API
 
 With `npm run dev` running, the interactive API docs are at <http://localhost:8000/docs>.
@@ -73,7 +91,7 @@ With `npm run dev` running, the interactive API docs are at <http://localhost:80
 | `POST /api/uploads?filename=x.csv` | Upload a CSV (raw body, max 100 MB) as `uploads.main.<name>` |
 | `POST /api/validate` | Check a workflow: per step status, issues and output columns |
 | `POST /api/run` | Run a workflow (or only `steps`): first 1,000 rows, row count and profile per output |
-| `POST /api/dashboard` | Numbers of a dashboard step for the given filters: KPIs, chart points, table |
+| `POST /api/dashboard` | Numbers of a dashboard step for the given filters: KPIs, chart points, table, highlights; with `overview`, also filter values and data quality |
 | `GET /api/workflows`, `GET`/`PUT /api/workflows/{name}` | List, load and save files in `workflows/` |
 
 The workflow format is described in [docs/workflow-format.md](docs/workflow-format.md).
