@@ -197,6 +197,7 @@ class _Measure(_Step):
 
     measure: dict[Aggregate, ColumnName]
     source: Ref | None = None  # one of the dashboard's inputs; default: the first
+    format: Literal["number", "currency", "percent"] = "number"  # currency = euro
 
     @field_validator("measure")
     @classmethod
@@ -230,6 +231,7 @@ class DashboardStep(_Step):
     tool: Literal["dashboard"]
     inputs: list[Ref] = Field(min_length=1)
     title: str | None = None
+    locale: Literal["nl-NL", "en-GB", "en-US", "de-DE"] = "nl-NL"  # number format
     date: DashboardDate | None = None
     filters: list[ColumnName] = Field(default_factory=list)
     kpis: list[DashboardKpi] = Field(default_factory=list)

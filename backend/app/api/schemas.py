@@ -180,6 +180,7 @@ class KpiOut(BaseModel):
     label: str
     function: str
     column: str
+    format: Literal["number", "currency", "percent"]
     value: Any = Field(description="for all rows the filters let through")
     current: Any = Field(None, description="in the latest complete period (needs `date`)")
     previous: Any = Field(None, description="in the period before")
@@ -193,6 +194,7 @@ class ChartOut(BaseModel):
     x_type: str
     function: str
     column: str
+    format: Literal["number", "currency", "percent"]
     points: list[tuple[Any, Any]] = Field(description="[x, y] pairs")
     total_categories: int | None = Field(None, description="bars: categories before the top 20")
 
@@ -224,17 +226,24 @@ class QualityOut(BaseModel):
     columns: list[ColumnQualityOut]
 
 
+class HighlightOut(BaseModel):
+    rule: Literal["top", "bottom", "mover", "stand_out"]
+    why: str = Field(description="the rule that produced it, in words")
+    text: str = Field(description="the sentence, with the numbers it is based on")
+
+
 class DashboardOut(BaseModel):
     step: str
     title: str | None
     inputs: list[str]
+    locale: str = Field(description="number format of the dashboard, e.g. nl-NL")
     period: PeriodOut | None
     kpis: list[KpiOut]
     charts: list[ChartOut]
     table: TableDataOut | None
     filter_options: list[FilterOptionsOut] = Field(description="only with `overview`")
     date_range: tuple[Any, Any] | None = Field(description="only with `overview`")
-    highlights: list[str] = Field(description="rule-based sentences for the current filters")
+    highlights: list[HighlightOut] = Field(description="rule-based, for the current filters")
     quality: list[QualityOut] = Field(description="per input, not filtered; only with `overview`")
 
 
@@ -244,16 +253,17 @@ def dashboard_out(data: DashboardData) -> DashboardOut:
         step=data.step,
         title=data.title,
         inputs=data.inputs,
+        locale=data.locale,
         period=PeriodOut(**vars(period)) if period else None,
         kpis=[
-            KpiOut(label=k.label, function=k.function, column=k.column,
+            KpiOut(label=k.label, function=k.function, column=k.column, format=k.format,
                    value=json_value(k.value), current=json_value(k.current),
                    previous=json_value(k.previous), change=k.change)
             for k in data.kpis
         ],
         charts=[
             ChartOut(label=c.label, type=c.type, x=c.x, x_type=c.x_type, function=c.function,
-                     column=c.column, total_categories=c.total_categories,
+                     column=c.column, format=c.format, total_categories=c.total_categories,
                      points=[(json_value(x), json_value(y)) for x, y in c.points])
             for c in data.charts
         ],
@@ -270,7 +280,7 @@ def dashboard_out(data: DashboardData) -> DashboardOut:
         ],
         date_range=(json_value(data.date_range[0]), json_value(data.date_range[1]))
         if data.date_range else None,
-        highlights=data.highlights,
+        highlights=[HighlightOut(**vars(h)) for h in data.highlights],
         quality=[
             QualityOut(source=q.source, row_count=q.row_count, duplicate_rows=q.duplicate_rows,
                        columns=[ColumnQualityOut(**vars(c)) for c in q.columns])

@@ -390,7 +390,8 @@ def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) ->
     assert data["table"]["row_count"] > 5 and len(data["table"]["rows"]) == 5
     assert data["filter_options"][0]["column"] == "region"
     assert data["date_range"][0] >= "2026-01-01"
-    assert "has the highest total revenue" in data["highlights"][0]
+    assert "has the highest total revenue" in data["highlights"][0]["text"]
+    assert data["highlights"][0]["rule"] == "top" and data["locale"] == "nl-NL"
     (quality,) = data["quality"]
     assert quality["source"] == "this_year" and quality["row_count"] == data["table"]["row_count"]
     region = next(c for c in quality["columns"] if c["column"] == "region")
@@ -401,7 +402,11 @@ def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) ->
         "filters": {"region": ["North"]}, "date_to": "2026-06-30",
     }).json()  # fmt: skip
     assert filtered["period"]["label"] == "Jun 2026"
-    assert [p[0] for p in filtered["charts"][0]["points"]] == ["North"]
+    # The region chart keeps every region (the filter is on its own column) ...
+    assert {"North", "South"} <= {p[0] for p in filtered["charts"][0]["points"]}
+    # ... while the other charts and the tiles show North only.
+    north_total = sum(p[1] for p in filtered["charts"][1]["points"])
+    assert north_total == pytest.approx(filtered["kpis"][0]["value"])
     assert filtered["filter_options"] == [] and filtered["date_range"] is None
     assert filtered["quality"] == []
 

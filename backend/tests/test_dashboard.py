@@ -23,6 +23,7 @@ from app.engine.dashboard import (
 )
 from app.engine.graph import check_workflow
 from app.engine.insights import quality, stand_out_periods, top_and_bottom
+from app.engine.numbers import format_value
 from app.engine.planner import Plan, plan_workflow
 from app.engine.runner import parse_refs
 from app.engine.tools.base import PlanContext
@@ -99,10 +100,11 @@ FULL = {
     "tool": "dashboard",
     "inputs": ["sales", "people"],
     "title": "Sales",
+    "locale": "en-GB",
     "date": {"column": "day", "period": "month"},
     "filters": ["region"],
     "kpis": [
-        {"label": "Revenue", "measure": {"sum": "amount"}},
+        {"label": "Revenue", "measure": {"sum": "amount"}, "format": "currency"},
         {"measure": {"count_distinct": "email"}, "source": "people"},
     ],
     "charts": [
@@ -158,6 +160,12 @@ def test_full_config_parses() -> None:
             "'kpis.0.source' must be one of the inputs",
         ),
         ({"tool": "dashboard", "inputs": ["a"], "colour": "red"}, "unknown field 'colour'"),
+        ({"tool": "dashboard", "inputs": ["a"], "locale": "fr-FR"}, "'locale'"),
+        (
+            {"tool": "dashboard", "inputs": ["a"],
+             "kpis": [{"measure": {"sum": "x"}, "format": "yen"}]},
+            "'kpis.0.format'",
+        ),
     ],
 )  # fmt: skip
 def test_invalid_configs_give_readable_issues(config: dict, message: str) -> None:
@@ -172,7 +180,7 @@ def test_yaml_round_trip_one_line_per_widget() -> None:
     )
     text = dump_workflow(workflow)
     assert "  board:\n    tool: dashboard\n    inputs: [sales, people]\n" in text
-    assert "    kpis:\n    - {label: Revenue, measure: {sum: amount}}\n" in text
+    assert "    kpis:\n    - {label: Revenue, measure: {sum: amount}, format: currency}\n" in text
     assert "    date: {column: day, period: month}\n" in text
     assert load_workflow_text(text) == workflow
     assert yaml.safe_load(text)["steps"] == workflow.steps
@@ -427,35 +435,40 @@ def test_a_dashboard_with_problems_is_refused(target: DuckDBTarget) -> None:
 
 
 def bars(points: list, function: str = "sum", total: int | None = None) -> ChartData:
-    return ChartData("total amount", "bar", "region", "string", function, "amount",
+    return ChartData("total amount", "bar", "region", "string", function, "amount", "number",
                      points, total if total is not None else len(points))  # fmt: skip
 
 
 def test_top_and_bottom_with_share() -> None:
     chart = bars([("North", 50), ("South", 30), (None, 15), ("East", 5)])
-    assert top_and_bottom(chart) == [
+    top, bottom = top_and_bottom(chart)
+    assert (top.rule, top.text) == (
+        "top",
         "North has the highest total amount: 50 (50% of the total).",
-        "East has the lowest total amount: 5.",
-    ]
+    )
+    assert top.why == "Highest bar of “total amount by region” (charts with 3 or more named bars)."
+    assert (bottom.rule, bottom.text) == ("bottom", "East has the lowest total amount: 5.")
 
 
 def test_top_and_bottom_rules() -> None:
     assert top_and_bottom(bars([("a", 2), ("b", 1)])) == []  # fewer than 3 categories
     shown_only = bars([("a", 3), ("b", 2), ("c", 1)], total=30)  # lowest isn't shown
-    assert top_and_bottom(shown_only) == ["a has the highest total amount: 3."]
+    assert [h.text for h in top_and_bottom(shown_only)] == ["a has the highest total amount: 3."]
     averages = bars([("a", 3.5), ("b", 2.25), ("c", 1)], function="avg")  # no share
-    assert top_and_bottom(averages)[0] == "a has the highest total amount: 3.50."
+    assert top_and_bottom(averages, "en-US")[0].text == "a has the highest total amount: 3.50."
+    assert top_and_bottom(averages)[0].text == "a has the highest total amount: 3,50."  # nl-NL
 
 
 def test_stand_out_periods() -> None:
     months = [dt.date(2025, m, 1) for m in range(1, 9)]
     values = [100, 104, 98, 101, 250, 99, 103, 20]
-    chart = ChartData("revenue", "line", "day", "date", "sum", "amount",
+    chart = ChartData("revenue", "line", "day", "date", "sum", "amount", "currency",
                       list(zip(months, values, strict=True)))  # fmt: skip
-    assert stand_out_periods(chart, "month") == [
-        "May 2025 stands out: revenue 250, well above the usual 100 per month.",
-        "Aug 2025 stands out: revenue 20, well below the usual 100 per month.",
+    assert [h.text for h in stand_out_periods(chart, "month")] == [
+        "May 2025 stands out: revenue € 250, +149% vs the usual € 101 per month.",
+        "Aug 2025 stands out: revenue € 20, -80% vs the usual € 101 per month.",
     ]
+    assert {h.rule for h in stand_out_periods(chart, "month")} == {"stand_out"}
     small = [100, 104, 98, 101, 115, 99, 103, 100]  # a clear z-score, but only 15% off
     chart.points = list(zip(months, small, strict=True))
     assert stand_out_periods(chart, "month") == []
@@ -473,10 +486,14 @@ def test_biggest_mover_and_highlights_in_the_response(target: DuckDBTarget) -> N
     region = max(order, key=lambda r: abs(changes[r]))  # max keeps the first of a tie
     moved = changes[region]
     top = order[0]
-    assert data.highlights[0].startswith(f"{top} has the highest total amount")
-    assert data.highlights[-1] == (
-        f"{region}: total amount rose {moved * 100:.0f}% in Mar 2026 compared with Feb 2026, "
-        "the biggest change by region."
+    assert data.highlights[0].text.startswith(f"{top} has the highest total amount")
+    march = total([r for r in in_month(SALES, 2026, 3) if r["region"] == region])
+    february = total([r for r in in_month(SALES, 2026, 2) if r["region"] == region])
+    mover = data.highlights[-1]
+    assert mover.rule == "mover" and "latest complete month" in mover.why
+    assert mover.text == (
+        f"{region}: total amount {format_value(march)} in Mar 2026, +{moved * 100:.0f}% vs "
+        f"Feb 2026 ({format_value(february)}); the biggest change by region."
     )
 
 

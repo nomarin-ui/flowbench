@@ -25,6 +25,19 @@ import {
   uniqueName,
   type Measure,
 } from './config.ts'
+import {
+  dateOf,
+  isDate,
+  isNumber,
+  measureOf,
+  PERIODS,
+  suggestDashboard,
+  widgets,
+  withField,
+  withMeasure,
+  type Widget,
+} from './dashboard.ts'
+import { FORMATS, LOCALES } from './numbers.ts'
 import type { StepConfig } from './workflow.ts'
 
 export interface FormProps {
@@ -744,6 +757,408 @@ function SummarizeForm({ config, issues, columns, onChange }: FormProps) {
   )
 }
 
+// ------------------------------------------------------------------ dashboard
+
+const LOCALE_LABELS: Record<string, string> = {
+  'nl-NL': 'Dutch (€ 1.234,50)',
+  'en-GB': 'English, UK (€1,234.50)',
+  'en-US': 'English, US (€1,234.50)',
+  'de-DE': 'German (1.234,50 €)',
+}
+const FORMAT_LABELS: Record<string, string> = {
+  number: 'number',
+  currency: 'euro',
+  percent: 'percent',
+}
+
+function DashboardForm({ config, issues, columns, onChange }: FormProps) {
+  const inputs = textList(config.inputs)
+  const sourceColumns = (source: string | undefined) =>
+    columns('inputs', Math.max(0, source ? inputs.indexOf(source) : 0))
+  // Every column of every input, once (filters and the date may come from any input).
+  const known = inputs.map((_, i) => columns('inputs', i))
+  const all: ColumnOut[] | null = known.every((c) => c === null)
+    ? null
+    : known
+        .flatMap((c) => c ?? [])
+        .filter((c, i, list) => list.findIndex((o) => sameName(o.name, c.name)) === i)
+  const date = dateOf(config)
+  const dates = (all ?? []).filter(isDate)
+  const filters = textList(config.filters)
+  const kpis = widgets(config.kpis)
+  const charts = widgets(config.charts)
+  const table = config.table as { source?: string } | undefined
+  const set = (field: string, value: unknown) => onChange(withField(config, field, value))
+  const first = sourceColumns(undefined)
+  const firstNumber = first?.find(isNumber) ?? first?.[0]
+
+  return (
+    <>
+      <Section
+        title="Inputs"
+        issues={issuesFor(issues, 'inputs')}
+        hint={inputs.length === 0 ? 'Connect one or more steps on the canvas.' : undefined}
+      >
+        {inputs.map((ref, i) => (
+          <div key={`${ref}-${i}`} className="config-row">
+            <code className="ref">{ref}</code>
+            <span className="muted">{columns('inputs', i)?.length ?? '?'} columns</span>
+            <RowButtons
+              index={i}
+              count={inputs.length}
+              label={ref}
+              onMove={(by) => set('inputs', moveItem(inputs, i, by))}
+              onRemove={() =>
+                set(
+                  'inputs',
+                  inputs.filter((_, k) => k !== i),
+                )
+              }
+            />
+          </div>
+        ))}
+        {first && kpis.length === 0 && charts.length === 0 && (
+          <button type="button" onClick={() => onChange(suggestDashboard(config, first))}>
+            Suggest tiles and charts from the data
+          </button>
+        )}
+      </Section>
+      <Section title="Title" issues={issuesFor(issues, 'title')}>
+        <CommitInput
+          value={typeof config.title === 'string' ? config.title : ''}
+          label="Dashboard title"
+          placeholder="Dashboard title (optional)"
+          check={() => null}
+          onCommit={(title) => set('title', title)}
+        />
+      </Section>
+      <Section title="Numbers" issues={issuesFor(issues, 'locale')}>
+        <select
+          aria-label="Number format"
+          value={typeof config.locale === 'string' ? config.locale : 'nl-NL'}
+          onChange={(e) => set('locale', e.target.value === 'nl-NL' ? '' : e.target.value)}
+        >
+          {LOCALES.map((l) => (
+            <option key={l} value={l}>
+              {LOCALE_LABELS[l]}
+            </option>
+          ))}
+        </select>
+      </Section>
+      <Section
+        title="Date"
+        issues={issuesFor(issues, 'date')}
+        hint="For the date filter, charts over time and each tile’s change against the period before."
+      >
+        <div className="config-row">
+          <select
+            aria-label="Date column"
+            value={date?.column ?? ''}
+            onChange={(e) =>
+              set(
+                'date',
+                e.target.value ? { column: e.target.value, period: date?.period ?? 'month' } : '',
+              )
+            }
+          >
+            <option value="">No date</option>
+            {date && !dates.some((c) => sameName(c.name, date.column)) && (
+              <option value={date.column}>{date.column}</option>
+            )}
+            {dates.map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {date && (
+            <select
+              aria-label="Period"
+              value={date.period ?? 'month'}
+              onChange={(e) => set('date', { ...date, period: e.target.value })}
+            >
+              {PERIODS.map((p) => (
+                <option key={p} value={p}>
+                  per {p}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      </Section>
+      <Section title="Filters" issues={issuesFor(issues, 'filters')}>
+        {filters.map((name, i) => (
+          <div key={i} className="config-row">
+            <ColumnPicker
+              value={name}
+              columns={all}
+              label={`Filter ${i + 1}`}
+              exclude={filters}
+              onChange={(next) =>
+                set(
+                  'filters',
+                  filters.map((f, k) => (k === i ? next : f)),
+                )
+              }
+            />
+            <RowButtons
+              index={i}
+              count={filters.length}
+              label={name}
+              onMove={(by) => set('filters', moveItem(filters, i, by))}
+              onRemove={() =>
+                set(
+                  'filters',
+                  filters.filter((_, k) => k !== i),
+                )
+              }
+            />
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            const free = (all ?? []).find(
+              (c) => c.type === 'string' && !filters.some((f) => sameName(f, c.name)),
+            )
+            set('filters', [...filters, free?.name ?? ''])
+          }}
+        >
+          + Add filter
+        </button>
+      </Section>
+      <Section
+        title="KPI tiles"
+        issues={issuesFor(issues, 'kpis').filter((i) => i.field === 'kpis')}
+      >
+        {kpis.map((kpi, i) => (
+          <WidgetEditor
+            key={i}
+            kind="tile"
+            widget={kpi}
+            index={i}
+            count={kpis.length}
+            inputs={inputs}
+            columns={sourceColumns(kpi.source)}
+            issues={issuesFor(issues, `kpis.${i}`)}
+            onChange={(next) =>
+              set(
+                'kpis',
+                kpis.map((k, n) => (n === i ? next : k)),
+              )
+            }
+            onMove={(by) => set('kpis', moveItem(kpis, i, by))}
+            onRemove={() =>
+              set(
+                'kpis',
+                kpis.filter((_, n) => n !== i),
+              )
+            }
+          />
+        ))}
+        <button
+          type="button"
+          onClick={() => set('kpis', [...kpis, { measure: { sum: firstNumber?.name ?? '' } }])}
+        >
+          + Add tile
+        </button>
+      </Section>
+      <Section
+        title="Charts"
+        issues={issuesFor(issues, 'charts').filter((i) => i.field === 'charts')}
+        hint={charts.length > 0 ? 'Auto draws a line over a date and bars otherwise.' : undefined}
+      >
+        {charts.map((chart, i) => (
+          <WidgetEditor
+            key={i}
+            kind="chart"
+            widget={chart}
+            index={i}
+            count={charts.length}
+            inputs={inputs}
+            columns={sourceColumns(chart.source)}
+            issues={issuesFor(issues, `charts.${i}`)}
+            onChange={(next) =>
+              set(
+                'charts',
+                charts.map((c, n) => (n === i ? next : c)),
+              )
+            }
+            onMove={(by) => set('charts', moveItem(charts, i, by))}
+            onRemove={() =>
+              set(
+                'charts',
+                charts.filter((_, n) => n !== i),
+              )
+            }
+          />
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            const x = first?.find((c) => c.type === 'string') ?? first?.[0]
+            set('charts', [
+              ...charts,
+              { x: x?.name ?? '', measure: { sum: firstNumber?.name ?? '' } },
+            ])
+          }}
+        >
+          + Add chart
+        </button>
+      </Section>
+      <Section title="Detail table" issues={issuesFor(issues, 'table')}>
+        <label className="config-row">
+          <input
+            type="checkbox"
+            checked={Boolean(table)}
+            onChange={(e) => set('table', e.target.checked ? {} : '')}
+          />
+          Show the rows in a table
+        </label>
+        {table && inputs.length > 1 && (
+          <select
+            aria-label="Table input"
+            value={table.source ?? inputs[0]}
+            onChange={(e) =>
+              set(
+                'table',
+                withField(table, 'source', e.target.value === inputs[0] ? '' : e.target.value),
+              )
+            }
+          >
+            {inputs.map((ref) => (
+              <option key={ref} value={ref}>
+                {ref}
+              </option>
+            ))}
+          </select>
+        )}
+      </Section>
+    </>
+  )
+}
+
+/** One KPI tile or chart: label, measure, format, and for charts the x column and type. */
+function WidgetEditor({
+  kind,
+  widget,
+  index,
+  count,
+  inputs,
+  columns,
+  issues,
+  onChange,
+  onMove,
+  onRemove,
+}: {
+  kind: 'tile' | 'chart'
+  widget: Widget
+  index: number
+  count: number
+  inputs: string[]
+  columns: ColumnOut[] | null
+  issues: IssueOut[]
+  onChange: (widget: Widget) => void
+  onMove: (by: -1 | 1) => void
+  onRemove: () => void
+}) {
+  const [fn, column] = measureOf(widget)
+  const name = `${kind} ${index + 1}`
+  const x = columns?.find((c) => sameName(c.name, widget.x ?? ''))
+  const auto = x && isDate(x) ? 'line' : 'bars'
+  return (
+    <div className="widget" role="group" aria-label={name}>
+      <div className="widget-row">
+        <CommitInput
+          key={widget.label ?? ''}
+          value={widget.label ?? ''}
+          label={`Label of ${name}`}
+          placeholder={column ? `${fn.replace('_', ' ')} of ${column}` : 'Label (optional)'}
+          check={() => null}
+          onCommit={(label) => onChange(withField(widget, 'label', label))}
+        />
+        <RowButtons index={index} count={count} label={name} onMove={onMove} onRemove={onRemove} />
+      </div>
+      <div className="widget-row">
+        <select
+          aria-label={`Function of ${name}`}
+          value={fn}
+          onChange={(e) => onChange(withMeasure(widget, e.target.value, column))}
+        >
+          {FUNCTIONS.map((f) => (
+            <option key={f} value={f}>
+              {f.replace('_', ' ')}
+            </option>
+          ))}
+        </select>
+        <span className="equals">of</span>
+        <ColumnPicker
+          value={column}
+          columns={columns}
+          label={`Column of ${name}`}
+          onChange={(next) => onChange(withMeasure(widget, fn, next))}
+        />
+        <select
+          aria-label={`Format of ${name}`}
+          value={widget.format ?? 'number'}
+          onChange={(e) =>
+            onChange(withField(widget, 'format', e.target.value === 'number' ? '' : e.target.value))
+          }
+        >
+          {FORMATS.map((f) => (
+            <option key={f} value={f}>
+              {FORMAT_LABELS[f]}
+            </option>
+          ))}
+        </select>
+      </div>
+      {kind === 'chart' && (
+        <div className="widget-row">
+          <span className="equals">by</span>
+          <ColumnPicker
+            value={widget.x ?? ''}
+            columns={columns}
+            label={`X column of ${name}`}
+            onChange={(next) => onChange({ ...widget, x: next })}
+          />
+          <select
+            aria-label={`Chart type of ${name}`}
+            value={widget.type ?? 'auto'}
+            onChange={(e) =>
+              onChange(withField(widget, 'type', e.target.value === 'auto' ? '' : e.target.value))
+            }
+          >
+            <option value="auto">Auto ({auto})</option>
+            <option value="bar">Bars</option>
+            <option value="line">Line</option>
+          </select>
+        </div>
+      )}
+      {inputs.length > 1 && (
+        <div className="widget-row">
+          <span className="equals">from</span>
+          <select
+            aria-label={`Input of ${name}`}
+            value={widget.source ?? inputs[0]}
+            onChange={(e) =>
+              onChange(
+                withField(widget, 'source', e.target.value === inputs[0] ? '' : e.target.value),
+              )
+            }
+          >
+            {inputs.map((ref) => (
+              <option key={ref} value={ref}>
+                {ref}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <FieldIssues issues={issues} />
+    </div>
+  )
+}
+
 /** The form for a tool, or null for tools without one here (input) or unknown tools. */
 export function ToolForm(props: FormProps) {
   switch (props.config.tool) {
@@ -761,6 +1176,8 @@ export function ToolForm(props: FormProps) {
       return <UnionForm {...props} />
     case 'summarize':
       return <SummarizeForm {...props} />
+    case 'dashboard':
+      return <DashboardForm {...props} />
     default:
       return null
   }

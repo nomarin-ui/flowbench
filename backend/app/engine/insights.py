@@ -3,6 +3,8 @@ fixed rules, so the same data always gives the same sentences.
 
 Highlights (from the chart data, for the current filters):
 
+Each highlight carries its rule (``rule``, ``why``) and the numbers it is based on.
+
 - **Top and bottom**: per bar chart with at least 3 named categories, the highest and (when
   every category is shown) the lowest value; the share of the total is added for sums and
   counts of non-negative values.
@@ -48,6 +50,7 @@ from app.engine.dashboard import (
     period_label,
     x_expression,
 )
+from app.engine.numbers import digits, format_change, format_value
 from app.engine.tools.dashboard_tool import DATES, NUMBERS
 from app.targets.base import Column
 
@@ -83,12 +86,8 @@ class QualityReport:
 # ---------------------------------------------------------------- formatting
 
 
-def number(value: Any) -> str:
-    if value is None:
-        return "empty"
-    if isinstance(value, int) or float(value).is_integer() or abs(value) >= 100:
-        return f"{float(value):,.0f}"
-    return f"{float(value):,.2f}"
+def number(value: Any, locale: str, fmt: str = "number") -> str:
+    return "empty" if value is None else format_value(value, fmt, locale)
 
 
 def name(value: Any) -> str:
@@ -99,31 +98,53 @@ def name(value: Any) -> str:
     return str(value)
 
 
-def percent(fraction: float) -> str:
-    return f"{abs(fraction) * 100:.0f}%"
-
-
-def plural(n: int, word: str) -> str:
-    return f"{n:,} {word}" if n == 1 else f"{n:,} {word}s"
+def plural(n: int, word: str, locale: str) -> str:
+    count = digits(n, 0, locale)
+    return f"{count} {word}" if n == 1 else f"{count} {word}s"
 
 
 # ---------------------------------------------------------------- highlights
 
+RULES = {
+    "top": "Highest bar of “{chart}” (charts with 3 or more named bars).",
+    "bottom": "Lowest bar of “{chart}”, shown when every bar fits in the chart.",
+    "mover": "Bar of “{chart}” whose value changed most between the latest complete {period} "
+    "and the one before (at least 10%).",
+    "stand_out": "Point of “{chart}” more than 3.5 robust standard deviations (median "
+    "absolute deviation) and at least 25% away from the median.",
+}
 
-def highlights(sources: Sources, data: DashboardData) -> list[str]:
-    sentences: list[str] = []
+
+@dataclass
+class Highlight:
+    rule: str  # top, bottom, mover, stand_out
+    why: str  # the rule, in words
+    text: str  # the sentence, with the numbers it is based on
+
+
+def highlights(sources: Sources, data: DashboardData) -> list[Highlight]:
+    found: list[Highlight] = []
+    locale = sources.dash.locale
     for chart_plan, chart in zip(sources.dash.charts, data.charts, strict=True):
         if chart.type == "bar" and chart.x_type not in DATES:
-            sentences += top_and_bottom(chart)
+            found += top_and_bottom(chart, locale)
             mover = biggest_mover(sources, chart_plan, chart, data.period)
             if mover:
-                sentences.append(mover)
+                found.append(mover)
         elif chart.x_type in DATES:
-            sentences += stand_out_periods(chart, sources.dash.period)
-    return sentences
+            found += stand_out_periods(chart, sources.dash.period, locale)
+    return found
 
 
-def top_and_bottom(chart: ChartData) -> list[str]:
+def chart_name(chart: ChartData) -> str:
+    return f"{chart.label} by {chart.x}"
+
+
+def highlight(rule: str, chart: ChartData, text: str, period: str = "period") -> Highlight:
+    return Highlight(rule, RULES[rule].format(chart=chart_name(chart), period=period), text)
+
+
+def top_and_bottom(chart: ChartData, locale: str = "nl-NL") -> list[Highlight]:
     named = [(x, y) for x, y in chart.points if x is not None and y is not None]
     if len(named) < 3:
         return []
@@ -131,16 +152,24 @@ def top_and_bottom(chart: ChartData) -> list[str]:
     shares = complete and chart.function in ("sum", "count") and all(y >= 0 for _, y in named)
     total = sum(y for _, y in chart.points if y is not None)
     (top_x, top_y), (low_x, low_y) = named[0], named[-1]
-    share = f" ({percent(top_y / total)} of the total)" if shares and total else ""
-    sentences = [f"{name(top_x)} has the highest {chart.label}: {number(top_y)}{share}."]
+    share = (
+        f" ({format_value(float(top_y / total), 'percent', locale)} of the total)"
+        if shares and total else ""
+    )  # fmt: skip
+    value = lambda y: number(y, locale, chart.format)  # noqa: E731
+    found = [highlight(
+        "top", chart, f"{name(top_x)} has the highest {chart.label}: {value(top_y)}{share}."
+    )]  # fmt: skip
     if complete:
-        sentences.append(f"{name(low_x)} has the lowest {chart.label}: {number(low_y)}.")
-    return sentences
+        found.append(highlight(
+            "bottom", chart, f"{name(low_x)} has the lowest {chart.label}: {value(low_y)}."
+        ))  # fmt: skip
+    return found
 
 
-def biggest_mover(
+def biggest_mover(  # noqa: ANN001 (chart_plan: a dashboard_tool.Chart)
     sources: Sources, chart_plan, chart: ChartData, period: Period | None
-) -> str | None:  # noqa: ANN001, E501
+) -> Highlight | None:
     m = chart_plan.measure
     date = sources.dash.date.get(m.source)
     if period is None or date is None:
@@ -154,27 +183,31 @@ def biggest_mover(
         [x, measure_sql(m, in_period(date, period.start, period.end)),
          measure_sql(m, in_period(date, period.previous_start, period.start))],
         where=[quoted(chart.x).isin(*(exp.convert(v) for v in shown))],
+        skip=chart.x,
         group=[x.copy()],
     )  # fmt: skip
-    best: tuple[float, Any] | None = None
+    best: tuple[float, Any, Any, Any] | None = None
     rows = sorted(sources.run(query, len(shown)), key=lambda r: shown.index(r[0]))
     for category, current, previous in rows:  # in chart order: a tie goes to the first
         if current is None or not previous:
             continue
         moved = float((current - previous) / abs(previous))
         if abs(moved) >= MIN_MOVE and (best is None or abs(moved) > abs(best[0])):
-            best = (moved, category)
+            best = (moved, category, current, previous)
     if best is None:
         return None
-    moved, category = best
-    verb = "rose" if moved > 0 else "fell"
-    return (
-        f"{name(category)}: {chart.label} {verb} {percent(moved)} in {period.label} compared "
-        f"with {period.previous_label}, the biggest change by {chart.x}."
+    moved, category, current, previous = best
+    locale = sources.dash.locale
+    value = lambda y: number(y, locale, chart.format)  # noqa: E731
+    text = (
+        f"{name(category)}: {chart.label} {value(current)} in {period.label}, "
+        f"{format_change(moved, locale)} vs {period.previous_label} ({value(previous)}); "
+        f"the biggest change by {chart.x}."
     )
+    return highlight("mover", chart, text, period.period)
 
 
-def stand_out_periods(chart: ChartData, period: str) -> list[str]:
+def stand_out_periods(chart: ChartData, period: str, locale: str = "nl-NL") -> list[Highlight]:
     points = [(x, float(y)) for x, y in chart.points if y is not None]
     if len(points) < 6:
         return []
@@ -189,15 +222,16 @@ def stand_out_periods(chart: ChartData, period: str) -> list[str]:
          if abs(s[0]) > ROBUST_Z and abs(s[2] - median) >= MIN_STAND_OUT * abs(median)),
         key=lambda s: -abs(s[0]),
     )  # fmt: skip
-    sentences = []
-    for z, x, y in outliers[:2]:
+    found = []
+    value = lambda y: number(y, locale, chart.format)  # noqa: E731
+    for _, x, y in outliers[:2]:
         when = period_label(x, period) if isinstance(x, dt.date) else name(x)
-        side = "above" if z > 0 else "below"
-        sentences.append(
-            f"{when} stands out: {chart.label} {number(y)}, well {side} the usual "
-            f"{number(median)} per {period}."
-        )
-    return sentences
+        moved = format_change((y - median) / abs(median), locale)
+        found.append(highlight("stand_out", chart, (
+            f"{when} stands out: {chart.label} {value(y)}, {moved} vs the usual "
+            f"{value(median)} per {period}."
+        ), period))  # fmt: skip
+    return found
 
 
 # ---------------------------------------------------------------- data quality
@@ -216,6 +250,7 @@ def quality(sources: Sources, today: dt.date | None = None) -> list[QualityRepor
 
 
 def quality_of(sources: Sources, index: int, today: dt.date) -> QualityReport:
+    locale = sources.dash.locale
     columns = [c for c in sources.dash.inputs[index] if c.type != "unknown"]
     q = lambda *p: sources.run_one(sources.query(index, list(p), filtered=False))  # noqa: E731
 
@@ -265,16 +300,16 @@ def quality_of(sources: Sources, index: int, today: dt.date) -> QualityReport:
                 and distinct / non_empty >= UNIQUE_SHARE):  # fmt: skip
             example = repeated_example(sources, index, column.name)
             result.problems.append(
-                f"{plural(repeats, 'value')} repeat{'s' if repeats == 1 else ''} an earlier "
-                f"one in a column that is otherwise unique (e.g. '{name(example)}')"
+                f"{plural(repeats, 'value', locale)} repeat{'s' if repeats == 1 else ''} "
+                f"an earlier one in a column that is otherwise unique (e.g. '{name(example)}')"
             )
         if (column.name, "negative") in slots:
             negative = value(column.name, "negative")
             if negative and negative <= (1 - POSITIVE_SHARE) * non_empty:
                 result.problems.append(
-                    f"{plural(negative, 'negative value')} (lowest "
-                    f"{number(value(column.name, 'lowest'))}) in a column that is otherwise "
-                    "0 or more"
+                    f"{plural(negative, 'negative value', locale)} (lowest "
+                    f"{number(value(column.name, 'lowest'), locale)}) in a column that is "
+                    "otherwise 0 or more"
                 )
             q1, q3 = value(column.name, "q1"), value(column.name, "q3")
             if q1 is not None and q3 is not None and q3 > q1:
@@ -284,21 +319,21 @@ def quality_of(sources: Sources, index: int, today: dt.date) -> QualityReport:
             future, ancient = value(column.name, "future"), value(column.name, "ancient")
             if future:
                 result.problems.append(
-                    f"{plural(future, 'date')} in the future (latest "
+                    f"{plural(future, 'date', locale)} in the future (latest "
                     f"{name(value(column.name, 'latest'))})"
                 )
             if ancient:
-                result.problems.append(f"{plural(ancient, 'date')} before 1900")
+                result.problems.append(f"{plural(ancient, 'date', locale)} before 1900")
         if (column.name, "spaced") in slots:
             spaced, blank = value(column.name, "spaced"), value(column.name, "blank")
             if spaced:
                 example = value(column.name, "spaced_example")
                 result.problems.append(
-                    f"{plural(spaced, 'value')} start{'s' if spaced == 1 else ''} or "
+                    f"{plural(spaced, 'value', locale)} start{'s' if spaced == 1 else ''} or "
                     f"end{'s' if spaced == 1 else ''} with a space (e.g. '{example}')"
                 )
             if blank:
-                result.problems.append(f"{plural(blank, 'empty text')} ('')")
+                result.problems.append(f"{plural(blank, 'empty text', locale)} ('')")
 
     if far_checks:
         counts = q(*(
@@ -309,8 +344,8 @@ def quality_of(sources: Sources, index: int, today: dt.date) -> QualityReport:
             entry = next(c for c in report.columns if c.column == column.name)
             if far and far <= RARE * (rows - entry.empty):
                 entry.problems.append(
-                    f"{plural(far, 'value')} far outside the usual range "
-                    f"(below {number(low)} or above {number(high)})"
+                    f"{plural(far, 'value', locale)} far outside the usual range "
+                    f"(below {number(low, locale)} or above {number(high, locale)})"
                 )
     report.duplicate_rows = duplicate_rows(sources, index, columns)
     return report

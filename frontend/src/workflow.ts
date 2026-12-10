@@ -2,7 +2,7 @@
 // functions that edit it. The canvas is drawn from this; every edit goes through here.
 
 export type ToolName =
-  'input' | 'select' | 'filter' | 'formula' | 'join' | 'union' | 'summarize' | 'sort'
+  'input' | 'select' | 'filter' | 'formula' | 'join' | 'union' | 'summarize' | 'sort' | 'dashboard'
 
 export interface StepConfig {
   tool: string
@@ -20,12 +20,12 @@ export interface Workflow {
 
 export interface ToolInfo {
   label: string
-  group: 'In / out' | 'Prepare' | 'Combine' | 'Transform'
+  group: 'In / out' | 'Prepare' | 'Combine' | 'Transform' | 'Output'
   glyph: string
   description: string
   /** Input slots: the config field each one fills. `inputs` (union) takes many. */
   slots: string[]
-  /** Output ports, default first. */
+  /** Output ports, default first. None for a dashboard (an end point). */
   ports: string[]
 }
 
@@ -93,6 +93,14 @@ export const TOOLS: Record<ToolName, ToolInfo> = {
     description: 'Group rows and calculate totals',
     slots: ['input'],
     ports: ['out'],
+  },
+  dashboard: {
+    label: 'Dashboard',
+    group: 'Output',
+    glyph: '▦',
+    description: 'Show KPIs, charts, highlights and data quality',
+    slots: ['inputs'],
+    ports: [],
   },
 }
 

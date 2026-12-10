@@ -32,6 +32,7 @@ export const FORM_FIELDS: Record<string, string[]> = {
   join: ['keys'],
   union: ['mode', 'inputs'],
   summarize: ['group_by', 'measures'],
+  dashboard: ['inputs', 'title', 'date', 'filters', 'kpis', 'charts', 'table'],
 }
 
 /** Issues for a field, including its parts: `set` also matches `set.total`. */

@@ -14,6 +14,7 @@ interface ResultPanelProps {
   state: Readiness
   onPort: (port: string) => void
   onSelect: (step: string) => void
+  onOpenDashboard?: (step: string) => void
 }
 
 /** Below the canvas: the selected step's data, or why there is none. */
@@ -26,6 +27,7 @@ export function ResultPanel({
   state,
   onPort,
   onSelect,
+  onOpenDashboard,
 }: ResultPanelProps) {
   const [sqlOpen, setSqlOpen] = useState(false)
   if (!step || !(step in workflow.steps)) {
@@ -41,6 +43,26 @@ export function ResultPanel({
     )
   }
   const info = toolInfo(workflow.steps[step].tool)
+  if (workflow.steps[step].tool === 'dashboard') {
+    return (
+      <section className="results" aria-label="Data">
+        <p className="results-message">
+          {state.kind === 'ready'
+            ? `"${step}" is a dashboard: its tiles and charts show on the Dashboard screen.`
+            : state.kind === 'error'
+              ? `"${step}" can’t show yet: ${state.issues[0] ?? 'it has a problem'}`
+              : `"${step}" is a dashboard. Connect a step to it and set it up on the right.`}
+        </p>
+        {onOpenDashboard && (
+          <p className="results-message">
+            <button type="button" className="primary" onClick={() => onOpenDashboard(step)}>
+              Open dashboard
+            </button>
+          </p>
+        )}
+      </section>
+    )
+  }
   const result = preview.result
   const loading =
     state.kind === 'ready' && (preview.state === 'running' || preview.state === 'idle')

@@ -2,7 +2,7 @@ import { groupClass, TOOLS, type ToolName } from './workflow.ts'
 
 export const DRAG_TYPE = 'application/x-flowbench-tool'
 
-const GROUPS = ['In / out', 'Prepare', 'Combine', 'Transform'] as const
+const GROUPS = ['In / out', 'Prepare', 'Combine', 'Transform', 'Output'] as const
 
 /** The tools, grouped. Drag one onto the canvas, or click it to add it. */
 export function Palette({ onAdd }: { onAdd: (tool: ToolName) => void }) {

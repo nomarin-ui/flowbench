@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type PlanOut, type TableOut, type WorkflowSummary } from './api.ts'
 import { Canvas } from './Canvas.tsx'
 import { ConfigPanel } from './ConfigPanel.tsx'
+import { Dashboard } from './Dashboard.tsx'
 import { GettingStarted } from './GettingStarted.tsx'
 import { Palette } from './Palette.tsx'
 import { ResultPanel } from './ResultPanel.tsx'
@@ -51,6 +52,8 @@ function App() {
   const [tables, setTables] = useState<TableOut[] | null>(null)
   const [showHint, setShowHint] = useState(() => !hintDismissed())
   const [fitRequest, setFitRequest] = useState(0)
+  const [view, setView] = useState<'workflow' | 'dashboard'>('workflow')
+  const [dashboardStep, setDashboardStep] = useState<string | null>(null)
   const previews = usePreviews()
 
   const change = useCallback((next: Workflow) => {
@@ -97,6 +100,22 @@ function App() {
       ),
     )
 
+  const dashboards = Object.keys(workflow.steps).filter(
+    (name) => workflow.steps[name].tool === 'dashboard',
+  )
+  // The dashboard to show: the one asked for, else the selected one, else the first.
+  const shownDashboard =
+    dashboardStep && dashboards.includes(dashboardStep)
+      ? dashboardStep
+      : selected && dashboards.includes(selected)
+        ? selected
+        : (dashboards[0] ?? null)
+  const openDashboard = (step: string | null = null) => {
+    if (dashboards.length === 0) return
+    setDashboardStep(step ?? shownDashboard)
+    setView('dashboard')
+  }
+
   const selectedTool = selected ? workflow.steps[selected]?.tool : undefined
   const ports = toolInfo(selectedTool ?? '')?.ports ?? []
   const activePort = port && ports.includes(port) ? port : (ports[0] ?? null)
@@ -106,7 +125,7 @@ function App() {
       ? previews.get(workflow, selected, activePort)
       : { state: 'idle' as const }
   const running = stepState.kind === 'ready' && preview.state === 'running'
-  const canRun = stepState.kind === 'ready' && !running
+  const canRun = stepState.kind === 'ready' && !running && activePort !== null
 
   // The selected step's data shows by itself: at once when a step is selected, and about a
   // second after an edit (once validation is up to date). Results are cached per upstream
@@ -236,16 +255,44 @@ function App() {
         <button type="button" onClick={() => void save()}>
           Save
         </button>
-        {/* aria-disabled, not disabled: browsers hide tooltips on disabled buttons. */}
-        <button
-          type="button"
-          className="primary"
-          onClick={runSelected}
-          aria-disabled={!canRun}
-          title={runTooltip(stepState, selected, running)}
-        >
-          {running ? 'Running…' : 'Run'}
-        </button>
+        <div className="view-switch" role="group" aria-label="View">
+          <button
+            type="button"
+            aria-pressed={view === 'workflow'}
+            onClick={() => setView('workflow')}
+          >
+            Workflow
+          </button>
+          {/* aria-disabled, not disabled: browsers hide tooltips on disabled buttons. */}
+          <button
+            type="button"
+            aria-pressed={view === 'dashboard'}
+            aria-disabled={dashboards.length === 0}
+            title={
+              dashboards.length === 0
+                ? 'Add a Dashboard step (Output) to the workflow first'
+                : 'Show the dashboard'
+            }
+            onClick={() => openDashboard()}
+          >
+            Dashboard
+          </button>
+        </div>
+        {view === 'workflow' && (
+          <button
+            type="button"
+            className="primary"
+            onClick={runSelected}
+            aria-disabled={!canRun}
+            title={
+              selectedTool === 'dashboard'
+                ? 'A dashboard has no rows to run: open it with Dashboard'
+                : runTooltip(stepState, selected, running)
+            }
+          >
+            {running ? 'Running…' : 'Run'}
+          </button>
+        )}
         <span className="notice" role="status">
           {planError ?? notice}
         </span>
@@ -260,55 +307,68 @@ function App() {
           ?
         </button>
       </header>
-      <Palette onAdd={addFromPalette} />
-      <main className="workspace">
-        <div className="canvas-area">
-          {showHint && (
-            <GettingStarted
-              demoAvailable={saved.some((w) => w.name === DEMO && !w.error)}
-              onOpenDemo={() => void open(DEMO)}
-              onClose={dismissHint}
-            />
-          )}
-          <ReactFlowProvider>
-            <Canvas
-              workflow={workflow}
-              plan={plan}
-              selected={selected}
-              fitRequest={fitRequest}
-              onChange={change}
-              onSelect={select}
-            />
-          </ReactFlowProvider>
-        </div>
-        <ResultPanel
+      {view === 'dashboard' && shownDashboard ? (
+        <Dashboard
+          key={shownDashboard}
           workflow={workflow}
-          step={selected}
-          port={activePort}
-          ports={ports}
-          preview={preview}
-          state={stepState}
-          onPort={setPort}
-          onSelect={select}
-        />
-      </main>
-      {/* Always there, at a fixed width, so the canvas never changes size. */}
-      {selected && selected in workflow.steps ? (
-        <ConfigPanel
-          key={selected}
-          workflow={workflow}
-          plan={plan}
-          step={selected}
-          tables={tables}
-          onChange={change}
-          onRename={rename}
-          onDelete={removeStep}
-          onUploaded={addTable}
+          step={shownDashboard}
+          dashboards={dashboards}
+          onStep={setDashboardStep}
         />
       ) : (
-        <aside className="config config-empty" aria-label="Step settings">
-          <p className="hint">Select a step to see its settings.</p>
-        </aside>
+        <>
+          <Palette onAdd={addFromPalette} />
+          <main className="workspace">
+            <div className="canvas-area">
+              {showHint && (
+                <GettingStarted
+                  demoAvailable={saved.some((w) => w.name === DEMO && !w.error)}
+                  onOpenDemo={() => void open(DEMO)}
+                  onClose={dismissHint}
+                />
+              )}
+              <ReactFlowProvider>
+                <Canvas
+                  workflow={workflow}
+                  plan={plan}
+                  selected={selected}
+                  fitRequest={fitRequest}
+                  onChange={change}
+                  onSelect={select}
+                />
+              </ReactFlowProvider>
+            </div>
+            <ResultPanel
+              workflow={workflow}
+              step={selected}
+              port={activePort}
+              ports={ports}
+              preview={preview}
+              state={stepState}
+              onPort={setPort}
+              onSelect={select}
+              onOpenDashboard={openDashboard}
+            />
+          </main>
+          {/* Always there, at a fixed width, so the canvas never changes size. */}
+          {selected && selected in workflow.steps ? (
+            <ConfigPanel
+              key={selected}
+              workflow={workflow}
+              plan={plan}
+              step={selected}
+              tables={tables}
+              onChange={change}
+              onRename={rename}
+              onDelete={removeStep}
+              onUploaded={addTable}
+            />
+          ) : (
+            <aside className="config config-empty" aria-label="Step settings">
+              <p className="hint">Select a step to see its settings.</p>
+            </aside>
+          )}
+        </>
       )}
     </div>
   )

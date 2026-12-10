@@ -57,6 +57,7 @@ class Kpi:
     label: str
     function: str
     column: str
+    format: str
     value: Any = None  # for everything the filters let through
     current: Any = None  # latest complete period (None without a date)
     previous: Any = None
@@ -71,6 +72,7 @@ class ChartData:
     x_type: str
     function: str
     column: str
+    format: str
     points: list[tuple[Any, Any]] = field(default_factory=list)
     total_categories: int | None = None  # bars: categories before keeping the top MAX_BARS
 
@@ -95,13 +97,14 @@ class DashboardData:
     step: str
     title: str | None
     inputs: list[str]
+    locale: str = "nl-NL"
     period: Period | None = None
     kpis: list[Kpi] = field(default_factory=list)
     charts: list[ChartData] = field(default_factory=list)
     table: TableData | None = None
     filter_options: list[FilterOptions] = field(default_factory=list)
     date_range: tuple[Any, Any] | None = None
-    highlights: list[str] = field(default_factory=list)
+    highlights: list[Any] = field(default_factory=list)  # insights.Highlight
     quality: list[Any] = field(default_factory=list)
 
 
@@ -124,13 +127,17 @@ class Sources:
         except ColumnError:
             return None
 
-    def where(self, index: int, *, filtered: bool = True) -> list[exp.Expression]:
+    def where(
+        self, index: int, *, filtered: bool = True, skip: str | None = None
+    ) -> list[exp.Expression]:
+        """The filter conditions for one input; ``skip`` leaves out the filter on that column
+        (a chart keeps showing every bar of its own column, the chosen ones marked)."""
         if not filtered:
             return []
         conditions: list[exp.Expression] = []
         for name, values in self.filters.values.items():
             column = self.column(index, name)
-            if column is None:
+            if column is None or (skip is not None and column == skip):
                 continue
             known = [v for v in values if v is not None]
             options: list[exp.Expression] = []
@@ -153,6 +160,7 @@ class Sources:
         *,
         where: list[exp.Expression] | None = None,
         filtered: bool = True,
+        skip: str | None = None,
         group: list[exp.Expression] | None = None,
         order: list[exp.Expression] | None = None,
         limit: int | None = None,
@@ -162,7 +170,7 @@ class Sources:
         base.set("with", None)
         base.set("order", None)
         query = exp.select(*projections).from_(base.subquery("_src"))
-        conditions = self.where(index, filtered=filtered) + (where or [])
+        conditions = self.where(index, filtered=filtered, skip=skip) + (where or [])
         if conditions:
             query = query.where(exp.and_(*conditions))
         if group:
@@ -210,7 +218,7 @@ def dashboard_data(
     dash = dashboard_plan(plan, step)
     config = plan.checked.steps[step]
     sources = Sources(plan, step, dash, target, filters, timeout_s)
-    data = DashboardData(step, getattr(config, "title", None), sources.names)
+    data = DashboardData(step, getattr(config, "title", None), sources.names, dash.locale)
     data.period = latest_period(sources)
     data.kpis = kpis(sources, data.period)
     data.charts = [chart_data(sources, chart) for chart in dash.charts]
@@ -317,7 +325,7 @@ def change(current: Any, previous: Any) -> float | None:
 
 def kpis(sources: Sources, period: Period | None) -> list[Kpi]:
     dash = sources.dash
-    results = [Kpi(m.label, m.function, m.column) for m in dash.kpis]
+    results = [Kpi(m.label, m.function, m.column, m.format) for m in dash.kpis]
     for index in sorted({m.source for m in dash.kpis}):
         mine = [(i, m) for i, m in enumerate(dash.kpis) if m.source == index]
         date = dash.date.get(index)
@@ -352,14 +360,14 @@ def x_expression(sources: Sources, chart: Chart) -> exp.Expression:
 
 def chart_data(sources: Sources, chart: Chart) -> ChartData:
     m = chart.measure
-    data = ChartData(m.label, chart.type, chart.x, chart.x_type, m.function, m.column)
+    data = ChartData(m.label, chart.type, chart.x, chart.x_type, m.function, m.column, m.format)
     x = x_expression(sources, chart)
     by_x = chart.type == "line" or chart.x_type in DATES
     projections = [exp.alias_(x, "_x"), exp.alias_(measure_sql(m), "_y")]
     if by_x:
         rows = sources.run(
             sources.query(
-                m.source, projections,
+                m.source, projections, skip=chart.x,
                 where=[exp.Is(this=quoted(chart.x), expression=exp.Null()).not_()]
                 if chart.x_type in DATES else None,
                 group=[x.copy()],
@@ -373,7 +381,7 @@ def chart_data(sources: Sources, chart: Chart) -> ChartData:
     count = exp.Window(this=exp.Count(this=exp.Star()))
     rows = sources.run(
         sources.query(
-            m.source, [*projections, exp.alias_(count, "_n")],
+            m.source, [*projections, exp.alias_(count, "_n")], skip=chart.x,
             group=[x.copy()],
             order=[exp.Ordered(this=exp.column("_y"), desc=True, nulls_first=False),
                    exp.Ordered(this=x.copy(), nulls_first=False)],

@@ -34,6 +34,7 @@ class Measure:
     function: str
     column: str  # exact name in the source
     source: int  # index into the dashboard's inputs
+    format: str = "number"  # number, currency, percent
 
 
 @dataclass
@@ -47,6 +48,7 @@ class Chart:
 @dataclass
 class DashboardPlan:
     inputs: list[list[Column]]
+    locale: str
     period: str
     date: dict[int, str]  # input index → exact date column name (inputs that have it)
     filters: dict[str, dict[int, str]]  # filter name → input index → exact column name
@@ -110,9 +112,10 @@ def plan(step: DashboardStep, inputs: list[list[Column]], ctx: PlanContext) -> P
                 f"{where}.measure",
             )
         label = spec.label or default_label(function, column.name)
-        return Measure(label, function, column.name, index)
+        return Measure(label, function, column.name, index, spec.format)
 
-    result = DashboardPlan(inputs, step.date.period if step.date else "month", date, filters)
+    period = step.date.period if step.date else "month"
+    result = DashboardPlan(inputs, step.locale, period, date, filters)
     for i, kpi in enumerate(step.kpis):
         result.kpis.append(measure(kpi, f"kpis.{i}"))
     for i, chart in enumerate(step.charts):

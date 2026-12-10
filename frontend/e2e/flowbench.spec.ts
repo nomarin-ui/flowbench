@@ -289,6 +289,75 @@ test('8. SQL opens below its toggle, inside the data area, and closes again', as
   expect(await page.locator('.canvas').boundingBox()).toEqual(canvasBefore)
 })
 
+// ---------------------------------------------------------------- dashboard
+
+async function openDashboardDemo(page: Page) {
+  await skipHint(page)
+  await page.goto('/')
+  await page.getByLabel('Open workflow').selectOption('revenue-dashboard')
+  await expect(node(page, 'board')).toBeVisible()
+}
+
+const viewButton = (page: Page, name: string) =>
+  page.getByRole('group', { name: 'View' }).getByRole('button', { name })
+const tile = (page: Page, name: string) =>
+  page.getByRole('region', { name: 'KPI tiles' }).getByRole('region', { name, exact: true })
+const card = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
+
+/** Wait until every chart has drawn its marks. */
+async function chartsDrawn(page: Page, count: number) {
+  await expect(page.locator('.chart-canvas svg path')).not.toHaveCount(0)
+  await expect(page.locator('.chart-canvas svg')).toHaveCount(count)
+}
+
+test('9. dashboard: tiles, charts, highlights and data quality; click a bar to filter', async ({
+  page,
+}) => {
+  await openDashboardDemo(page)
+  await node(page, 'board').click()
+  await expect(dataArea(page)).toContainText('"board" is a dashboard')
+  await expect(runButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByLabel('Chart type of chart 1')).toHaveValue('auto')
+  await expect(page.getByLabel('Chart type of chart 1').locator('option:checked')).toHaveText(
+    'Auto (line)',
+  )
+  await shot(page, '9-dashboard-settings')
+
+  await dataArea(page).getByRole('button', { name: 'Open dashboard' }).click()
+  const dashboard = page.getByRole('main', { name: 'Dashboard' })
+  await expect(dashboard.getByRole('heading', { name: 'Revenue', level: 1 })).toBeVisible()
+  await expect(tile(page, 'Revenue')).toContainText(/€ [\d,]+[kM]/) // € 3,4M, nl-NL
+  await expect(tile(page, 'Revenue')).toContainText(/vs Oct 2026/)
+  await expect(tile(page, 'Average discount')).toContainText('%')
+  await chartsDrawn(page, 4)
+  const highlights = card(page, 'Highlights')
+  await expect(highlights).toContainText('has the highest Revenue: € ')
+  await highlights.getByText('Why?').first().click()
+  await expect(highlights).toContainText('robust standard deviations')
+  await expect(card(page, 'Data quality')).toContainText('repeat an earlier one')
+  await expect(card(page, 'Data quality')).toContainText('customers')
+  await shot(page, '9-dashboard')
+
+  // Click the top bar (the largest region) of "Revenue by region": everything filters on it.
+  const before = await tile(page, 'Revenue').locator('.kpi-value').textContent()
+  const chart = card(page, 'Revenue by region').locator('.chart-canvas')
+  await chart.scrollIntoViewIfNeeded()
+  const box = (await chart.boundingBox())!
+  await page.mouse.click(box.x + box.width * 0.4, box.y + 30)
+  const chip = page.getByRole('region', { name: 'Filters' }).locator('.chip')
+  await expect(chip).toContainText(/region = \w+/)
+  await expect(tile(page, 'Revenue').locator('.kpi-value')).not.toHaveText(before ?? '')
+  await expect(card(page, 'Revenue by region')).toContainText('✓')
+  await shot(page, '9-dashboard-filtered')
+
+  // Back to no filter: instant, from the browser's cache.
+  await chip.getByRole('button').click()
+  await expect(tile(page, 'Revenue').locator('.kpi-value')).toHaveText(before ?? '')
+
+  await viewButton(page, 'Workflow').click()
+  await expect(node(page, 'board')).toBeVisible()
+})
+
 test.describe('dark mode', () => {
   test.use({ colorScheme: 'dark' })
 
@@ -306,5 +375,17 @@ test.describe('dark mode', () => {
     // Transparent or white, never React Flow's dark #141414.
     expect(['rgba(0, 0, 0, 0)', 'rgb(255, 255, 255)']).toContain(background)
     await shot(page, '7-dark-mode')
+  })
+
+  test('7b. the dashboard follows dark mode', async ({ page }) => {
+    await openDashboardDemo(page)
+    await viewButton(page, 'Dashboard').click()
+    await chartsDrawn(page, 4)
+    await expect(card(page, 'Highlights')).toContainText('has the highest')
+    const background = await page
+      .getByRole('main', { name: 'Dashboard' })
+      .evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(background).toBe('rgb(17, 19, 21)')
+    await shot(page, '7b-dark-dashboard')
   })
 })

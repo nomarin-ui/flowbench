@@ -159,10 +159,11 @@ Individual steps whose own inputs are all fine can still be previewed.
     tool: dashboard
     inputs: [this_year, customers]       # 1 or more step outputs
     title: Revenue this year             # optional
+    locale: nl-NL                        # optional number format: nl-NL (default), en-GB, en-US, de-DE
     date: {column: order_date, period: month}   # optional; period: month, quarter or year
     filters: [region, segment]           # optional: filter lists at the top of the dashboard
     kpis:                                # optional: number tiles
-    - {label: Revenue, measure: {sum: revenue}}
+    - {label: Revenue, measure: {sum: revenue}, format: currency}
     - {measure: {count_distinct: order_id}}
     charts:                              # optional
     - {type: bar, x: region, measure: {sum: revenue}}
@@ -172,6 +173,10 @@ Individual steps whose own inputs are all fine can still be previewed.
 
 - A **measure** is `{function: column}` with the Summarize functions (`sum`, `avg`, `min`,
   `max`, `count`, `count_distinct`). `label` is optional (default e.g. "total revenue").
+- `format` (KPI tiles and charts): `number` (default), `currency` (euro) or `percent` (0.061
+  shows as 6,1%). Large numbers are abbreviated on tiles and axes (412k, 1,2M) with the full
+  value on hover. `locale` sets the separators and the euro sign's position for the whole
+  dashboard, highlights included: nl-NL `€ 412.000`, en-GB `€412,000`, de-DE `412.000 €`.
 - KPI tiles, charts and the table read from the first input unless they name another one of
   the dashboard's `inputs` in `source`.
 - **Charts**: `type` is `auto` (default), `bar` or `line`. `auto` draws a line over a date
