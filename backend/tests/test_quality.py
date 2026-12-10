@@ -13,6 +13,7 @@ from sqlglot import exp
 from app.engine.planner import Plan, plan_workflow
 from app.engine.quality import (
     ALL_COLUMNS,
+    Cell,
     Issue,
     Profiled,
     QualityReport,
@@ -197,24 +198,31 @@ def issue(kind: str, dimension: str, severity: str, affected: int, rows: int = 1
 
 
 def test_score_formula_worked_example() -> None:
+    # 1,000 rows. Completeness: 3 columns checked, 21 empty values (medium):
+    #   100 - 5 - 21 / 3,000 = 94.3. Validity: 2 columns, 12 negatives (high) and 4 values with
+    #   spaces (low): 100 - 15 - 16 / 2,000 = 84.2. Uniqueness: checked, no problem: 100.
+    #   Consistency: not checked. Overall: the weakest, 84.2.
     issues = [
-        issue("empty", "completeness", "medium", 21),  # 5 + 2.1
-        issue("negative", "validity", "high", 12),  # 15 + 1.2
-        issue("spaces", "validity", "low", 0),  # cannot happen, but costs 1 + 0
+        issue("empty", "completeness", "medium", 21),
+        issue("negative", "validity", "high", 12),
+        issue("spaces", "validity", "low", 4),
     ]
-    overall, dims = score(issues, {"completeness", "uniqueness", "validity"})
+    grid = [Cell(c, "completeness", True) for c in "abc"] + [
+        Cell("a", "validity", True), Cell("b", "validity", True), Cell("*", "uniqueness", True),
+    ]  # fmt: skip
+    grid[0].affected, grid[3].affected, grid[4].affected = 21, 12, 4
+    overall, dims = score(issues, grid, 1000)
     by_name = {d.name: d for d in dims}
-    assert by_name["completeness"].score == 92.9
+    assert by_name["completeness"].score == 94.3 and by_name["completeness"].points == 5
+    assert by_name["validity"].score == 84.2 and by_name["validity"].band == "attention"
+    assert by_name["validity"].worst == "negative:c"
+    assert (by_name["validity"].affected_values, by_name["validity"].checked_values) == (16, 2000)
     assert by_name["uniqueness"].score == 100
-    assert by_name["validity"].score == 82.8 and by_name["validity"].band == "attention"
     assert by_name["consistency"].score is None and not by_name["consistency"].checked
-    assert overall == pytest.approx(100 - 7.1 - 16.2 - 1)
-    # Accepted issues don't count.
-    overall, dims = score(issues, {"completeness", "validity"}, frozenset({"empty:c"}))
-    assert dims[0].score == 100 and overall == pytest.approx(100 - 16.2 - 1)
+    assert overall == 84.2
     # Never below 0.
-    many = [issue("empty", "completeness", "high", 500)] * 3
-    assert score(many, {"completeness"})[0] == 0
+    grid[0].affected = 3000
+    assert score(issues, grid, 1000)[0] == 0
 
 
 @pytest.mark.parametrize(("value", "name"), [(90, "good"), (89.9, "attention"), (70, "attention"),
@@ -223,10 +231,26 @@ def test_bands(value: float, name: str) -> None:
     assert band(value) == name
 
 
-def test_report_score_is_100_minus_all_penalties(three: dict[str, QualityReport]) -> None:
+def test_report_score_is_the_weakest_dimension(three: dict[str, QualityReport]) -> None:
     for report in three.values():
-        expected = max(0.0, 100 - sum(i.penalty for i in report.issues))
-        assert report.score == round(expected, 1)
+        assert report.score == min(d.score for d in report.dimensions if d.score is not None)
+    people = {d.name: d for d in three["people"].dimensions}
+    # Uniqueness: repeated emails (high), 3 of 200 rows × 4 checked cells.
+    # Uniqueness: repeated emails (high), 3 of 200 rows × 3 checked cells (person_id, email,
+    # whole rows).
+    assert people["uniqueness"].score == round(100 - 15 - 100 * 3 / 600, 1)
+
+
+def test_accepted_issues_dont_count_but_stay_visible(target: DuckDBTarget) -> None:
+    accept = frozenset({"empty:region", "spelling:region", "empty:gone"})
+    (report,) = reports(target, inputs("people"), ["people"], accepted=accept)
+    assert report.accepted == ["empty:region", "spelling:region"]
+    assert report.unused_accepted == ["empty:gone"]  # no such check: shown, not ignored
+    assert "empty:region" in {i.id for i in report.issues}
+    completeness = next(d for d in report.dimensions if d.name == "completeness")
+    assert completeness.score == 100 and completeness.issues == []
+    cell = next(c for c in report.cells if (c.column, c.dimension) == ("region", "completeness"))
+    assert (cell.affected, cell.accepted, cell.severity) == (0, True, None)
 
 
 def test_heat_map_cells(three: dict[str, QualityReport]) -> None:
@@ -306,7 +330,13 @@ def test_workflow_fixes_run_and_remove_their_issue(
     after = {r.step: r for r in reports(target, steps, others)}[last]
     fixed = {i.id for i in three[table].issues if i.fix and i.fix["tool"] != "unique"}
     assert fixed and not fixed & set(found(after))
-    assert after.score > three[table].score
+    # Every dimension whose issues were all fixed is now 100; the overall score never drops
+    # (it can stay the same: people still have the repeated emails, which need a Unique step).
+    before = {d.name: d for d in three[table].dimensions}
+    for dimension in after.dimensions:
+        if before[dimension.name].issues and set(before[dimension.name].issues) <= fixed:
+            assert dimension.score in (100, None), dimension.name  # None: nothing left to check
+    assert after.score >= three[table].score
 
 
 def test_fixes_that_need_other_tools_or_the_source(three: dict[str, QualityReport]) -> None:
@@ -403,7 +433,18 @@ def test_wide_table_score_with_and_without_accepted_issues(
         for name, r in (("all issues", report), ("optional empties accepted", accepted)):
             dims = ", ".join(f"{d.name} {d.score}" for d in r.dimensions)
             print(f"\nwide table, {name}: score {r.score} ({r.band}); {dims}")
-    # The current formula (pending review): 35 optional columns sink the score to 0; with
-    # them accepted, the 3 real problems leave 100 - (15 + 0.5) - (5 + 1) - (15 + 0.1).
-    assert report.score == 0
-    assert accepted.score == pytest.approx(63.4) and accepted.band == "poor"
+    # Regression (approved formula): the 35 optional columns cost completeness a lot, but the
+    # score doesn't collapse; with them accepted, the 3 real problems decide it.
+    assert {d.name: d.score for d in report.dimensions if d.checked} == {
+        "completeness": 50.2, "uniqueness": 84.8, "validity": 85.0,
+    }  # fmt: skip
+    assert (report.score, report.band) == (50.2, "poor")
+    assert (accepted.score, accepted.band) == (84.8, "attention")
+    assert next(d for d in accepted.dimensions if d.name == "completeness").score == 95.0
+
+
+def test_acceptances_come_from_the_steps_quality_settings(target: DuckDBTarget) -> None:
+    steps = inputs("people")
+    steps["people"]["quality"] = {"accept": [{"issue": "empty:region", "reason": "optional"}]}
+    (report,) = reports(target, steps, ["people"])
+    assert report.accepted == ["empty:region"] and report.unused_accepted == []

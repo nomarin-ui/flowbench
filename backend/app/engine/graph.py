@@ -72,6 +72,21 @@ def check_workflow(workflow: Workflow) -> CheckedWorkflow:
                 continue
             deps[name].append(target)
 
+    # A fix step names the step whose data it fixes: that step must feed it.
+    for name, step in steps.items():
+        fixed = getattr(step, "fixes", None)
+        if fixed is None or name in broken:
+            continue
+        if fixed not in workflow.steps:
+            issues.append(Issue(name, f"'fixes' names an unknown step {fixed!r}", "fixes"))
+            broken.add(name)
+        elif fixed not in _upstream(name, deps):
+            issues.append(Issue(
+                name, f"'fixes' must name a step this step reads from; it doesn't read from "
+                f"{fixed!r}", "fixes",
+            ))  # fmt: skip
+            broken.add(name)
+
     # Order: repeatedly take the first step (in file order) whose inputs are all placed.
     order: list[str] = []
     placed: set[str] = set()
@@ -101,6 +116,18 @@ def check_workflow(workflow: Workflow) -> CheckedWorkflow:
             blocked.add(name)
 
     return CheckedWorkflow(workflow, steps, order, blocked, issues)
+
+
+def _upstream(name: str, deps: dict[str, list[str]]) -> set[str]:
+    """Every step ``name`` reads from, directly or through other steps."""
+    seen: set[str] = set()
+    todo = list(deps.get(name, []))
+    while todo:
+        step = todo.pop()
+        if step not in seen:
+            seen.add(step)
+            todo += deps.get(step, [])
+    return seen
 
 
 def _find_cycle(start: str, deps: dict[str, list[str]]) -> list[str] | None:

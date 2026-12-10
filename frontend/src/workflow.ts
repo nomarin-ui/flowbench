@@ -292,6 +292,7 @@ export function renameStep(workflow: Workflow, from: string, to: string): Workfl
       else if (Array.isArray(value))
         next[slot] = value.map((v) => (typeof v === 'string' ? rename(v) : v))
     }
+    if (config.fixes === from) next.fixes = to // the step a fix step fixes
     steps[name === from ? to : name] = next
   }
   const layout: Record<string, [number, number]> = {}

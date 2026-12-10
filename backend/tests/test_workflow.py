@@ -1,5 +1,5 @@
 from pathlib import Path
-from textwrap import dedent
+from textwrap import dedent, indent
 
 import pytest
 import yaml
@@ -435,3 +435,113 @@ def test_example_in_format_doc_is_valid() -> None:
     checked = check_workflow(load_workflow_text(example))
     assert checked.ok, checked.issues
     assert len(checked.order) == len(checked.workflow.steps)
+
+
+# ---------------------------------------------------------------- fixes and quality settings
+
+QUALITY_STEPS = {
+    "customers": {
+        "tool": "input", "table": "demo.sales.customers",
+        "quality": {"accept": [
+            {"issue": "empty:fax", "reason": "Fax is optional", "by": "Nick",
+             "date": "2026-12-10"},
+            {"issue": "negative:amount", "reason": "Refunds are negative"},
+        ]},
+    },
+    "fix_region": {"tool": "formula", "input": "customers", "fixes": "customers",
+                   "set": {"region": "COALESCE(region, 'Unknown')"}},
+}  # fmt: skip
+
+
+def test_fixes_and_accepted_issues_round_trip() -> None:
+    workflow = wf(QUALITY_STEPS)
+    text = dump_workflow(workflow)
+    assert text.split("steps:\n", 1)[1] == indent(
+        dedent(
+            """\
+          customers:
+            tool: input
+            table: demo.sales.customers
+            quality:
+              accept:
+              - {issue: 'empty:fax', reason: Fax is optional, by: Nick, date: "2026-12-10"}
+              - {issue: 'negative:amount', reason: Refunds are negative}
+          fix_region: {tool: formula, input: customers, fixes: customers, set: {region: 'COALESCE(region, ''Unknown'')'}}
+        """  # noqa: E501
+        ),
+        "  ",
+    )
+    assert load_workflow_text(text) == workflow
+    assert yaml.safe_load(text)["steps"] == workflow.steps  # plain safe_load agrees
+    checked = check_workflow(workflow)
+    assert checked.ok, checked.issues
+    accept = checked.steps["customers"].quality.accept
+    assert [(a.issue, a.by, a.date) for a in accept] == [
+        ("empty:fax", "Nick", "2026-12-10"), ("negative:amount", None, None),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ('- {issue: "empty:fax", reason: optional, date: 2026-12-10}',
+         "'steps.customers.quality.accept.0.date' value `2026-12-10` was read as a date; write "
+         'it as "2026-12-10"'),
+        ('- {issue: "empty:fax", reason: optional, on: "2026-12-10"}',
+         "key in 'steps.customers.quality.accept.0' `on` was read as a boolean; write it "
+         'as "on"'),
+        ("- {issue: \"empty:fax\", reason: yes}",
+         "'steps.customers.quality.accept.0.reason' value `yes` was read as a boolean"),
+    ],
+)  # fmt: skip
+def test_loader_rejects_unquoted_dates_and_boolean_keys_in_acceptances(
+    line: str, message: str
+) -> None:
+    text = (
+        "name: t\nversion: 1\nconnection: local\nsteps:\n  customers:\n    tool: input\n"
+        "    table: demo.sales.customers\n    quality:\n      accept:\n      " + line + "\n"
+    )
+    with pytest.raises(WorkflowFormatError) as info:
+        load_workflow_text(text)
+    assert any(message in i.message for i in info.value.issues), info.value.issues
+
+
+@pytest.mark.parametrize(
+    ("accept", "message"),
+    [
+        ([{"issue": "empty:fax"}], "'quality.accept.0.reason'"),
+        ([{"issue": "empty:fax", "reason": "x", "date": "10-12-2026"}],
+         "must be a date written as YYYY-MM-DD"),
+        ([{"issue": "fax", "reason": "x"}], "'quality.accept.0.issue'"),
+        ([{"issue": "empty:fax", "reason": "x"}] * 2, "the same issue is accepted twice"),
+        ([{"issue": "empty:fax", "reason": "x", "on": "2026-12-10"}], "'quality.accept.0.on'"),
+    ],
+)  # fmt: skip
+def test_invalid_acceptances(accept: list, message: str) -> None:
+    step = {"tool": "input", "table": "demo.x", "quality": {"accept": accept}}
+    _, issues = parse_step("s", step)
+    assert any(message in f"{i.message} '{i.field}'" for i in issues), issues
+
+
+@pytest.mark.parametrize(
+    ("fixes", "message"),
+    [
+        ("nope", "'fixes' names an unknown step 'nope'"),
+        ("other", "'fixes' must name a step this step reads from; it doesn't read from 'other'"),
+    ],
+)
+def test_fixes_must_name_a_step_upstream(fixes: str, message: str) -> None:
+    checked = check_workflow(wf({
+        "customers": {"tool": "input", "table": "demo.x"},
+        "other": {"tool": "input", "table": "demo.y"},
+        "a": {"tool": "filter", "input": "customers", "where": "x > 0"},
+        "fix": {"tool": "filter", "input": "a", "fixes": fixes, "where": "x > 0"},
+    }))  # fmt: skip
+    assert [(i.step, i.message, i.field) for i in checked.issues] == [("fix", message, "fixes")]
+    # Through another step is fine.
+    ok = check_workflow(wf({
+        "customers": {"tool": "input", "table": "demo.x"},
+        "a": {"tool": "filter", "input": "customers", "where": "x > 0"},
+        "fix": {"tool": "filter", "input": "a", "fixes": "customers", "where": "x > 0"},
+    }))  # fmt: skip
+    assert ok.ok

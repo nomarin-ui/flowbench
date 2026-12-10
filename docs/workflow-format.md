@@ -191,6 +191,33 @@ Individual steps whose own inputs are all fine can still be previewed.
 - Written one line per field and per widget (rather than one line per step), so changes show
   up clearly in Git.
 
+### Data-quality fields (any step)
+
+Two optional fields that every step may have. Format version stays 1.
+
+```yaml
+  customers:
+    tool: input
+    table: demo.sales.customers
+    quality:
+      accept:                    # issues accepted as expected: shown, but not counted
+      - {issue: "empty:fax", reason: Fax is optional, by: Nick, date: "2026-12-10"}
+      - {issue: "negative:amount", reason: Refunds are negative}
+  fix_region: {tool: formula, input: customers, fixes: customers, set: {region: "COALESCE(NULLIF(TRIM(region), ''), 'Unknown')"}}
+```
+
+- **`fixes: <step>`** marks a step added to fix the data of another step (here
+  `customers`). That step must feed it, directly or through other fix steps. The dashboard's
+  data-quality section uses it to show the score before (`customers`) and after (the last
+  fix step). Renaming steps keeps it working.
+- **`quality.accept`**: each entry names an issue by its id, `check:column(s)` as the
+  data-quality section shows it (e.g. `empty:fax`, `negative:amount`), with a `reason`
+  (required) and optionally `by` and `date` (`YYYY-MM-DD`, always quoted: an unquoted date is
+  rejected). The key is `date`, not `on` (YAML 1.1 reads a bare `on` as a boolean). An
+  acceptance whose issue no longer matches any check (e.g. the column was renamed) is shown
+  as unused, with a warning, never silently ignored.
+- A step with `quality` is written one line per field and per accepted issue.
+
 ### Not yet supported
 
 Any other `tool` value is rejected.

@@ -94,6 +94,14 @@ describe('edits', () => {
     expect('left' in w2.steps.j).toBe(false)
   })
 
+  test('renameStep keeps fix steps pointing at the step they fix', () => {
+    const w = sample()
+    const fix = { tool: 'filter', input: 'f', fixes: 'f', where: 'x > 0' }
+    const fixed = { ...w, steps: { ...w.steps, fix } }
+    expect(renameStep(fixed, 'f', 'completed').steps.fix.fixes).toBe('completed')
+    expect(renameStep(fixed, 'fix', 'fix_2').steps.fix_2.fixes).toBe('f')
+  })
+
   test('renameStep updates references with and without ports', () => {
     const w = renameStep(sample(), 'f', 'completed')
     expect(Object.keys(w.steps)).toEqual(['orders', 'stores', 'j', 'completed', 's', 'u'])

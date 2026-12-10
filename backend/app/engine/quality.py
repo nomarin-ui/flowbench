@@ -30,10 +30,12 @@ Checks per dimension (ids are columns named ``id`` or ``*_id``):
 A value is counted once per dimension: a percentage outside 0–100 % is not also a negative or a
 far-out number.
 
-Score (see ``score``): start at 100; every issue subtracts its severity points (high 15,
-medium 5, low 1) plus the percentage of rows it affects. A dimension score counts only that
-dimension's issues; the overall score counts all of them. Never below 0. Bands: 90 or more
-good, 70–89 needs attention, below 70 poor.
+Score (see ``score``): the score is the weakest of the four areas; each area loses points for
+how bad its worst problem is and for how much of the data is affected. Per dimension: 100 − the
+points of its most severe issue (high 15, medium 5, low 1) − the percentage of checked values
+(rows × checked columns) with a problem of that dimension. Overall: the lowest dimension score.
+Never below 0. Bands: 90 or more good, 70–89 needs attention, below 70 poor. Issues accepted as
+expected don't count.
 """
 
 from __future__ import annotations
@@ -183,6 +185,7 @@ class Cell:
     checked: bool
     affected: int = 0
     severity: str | None = None  # the highest severity of the issues in this cell
+    accepted: bool = False  # it has an issue that is accepted as expected (not counted)
 
 
 @dataclass
@@ -191,8 +194,11 @@ class DimensionScore:
     checked: bool
     score: float | None
     band: str | None
-    penalty: float
-    issues: list[str]  # ids
+    points: float  # of its most severe issue
+    worst: str | None  # that issue's id
+    affected_values: int  # values with a problem (sum of the heat-map cells)
+    checked_values: int  # rows × checked columns
+    issues: list[str]  # ids, accepted ones left out
 
 
 @dataclass
@@ -206,7 +212,8 @@ class QualityReport:
     issues: list[Issue]  # by impact, highest first
     checks: list[CheckResult]
     cells: list[Cell]
-    accepted: list[str] = field(default_factory=list)
+    accepted: list[str] = field(default_factory=list)  # accepted issue ids that were found
+    unused_accepted: list[str] = field(default_factory=list)  # match no check any more
 
 
 # ---------------------------------------------------------------- score
@@ -216,28 +223,39 @@ def band(score: float) -> str:
     return "good" if score >= GOOD else "attention" if score >= ATTENTION else "poor"
 
 
-def score(
-    issues: list[Issue], checked: set[str], accepted: frozenset[str] = frozenset()
-) -> tuple[float, list[DimensionScore]]:
-    """Overall score and the score per dimension. Accepted issues don't count."""
-    counted = [i for i in issues if i.id not in accepted]
+EXPLANATION = (
+    "The score is the weakest of the four areas; each area loses points for how bad its worst "
+    "problem is and for how much of the data is affected."
+)
+
+
+def score(issues: list[Issue], cells: list[Cell], rows: int) -> tuple[float, list[DimensionScore]]:
+    """Overall score and the score per dimension, from the issues that count (not accepted)
+    and the heat-map cells (which count only those issues)."""
     dimensions = []
     for name in DIMENSIONS:
-        mine = [i for i in counted if i.dimension == name]
-        penalty = sum(i.penalty for i in mine)
-        value = max(0.0, 100 - penalty) if name in checked else None
+        mine = [i for i in issues if i.dimension == name]
+        checked = [c for c in cells if c.dimension == name and c.checked]
+        affected = sum(c.affected for c in checked)
+        values = rows * len(checked)
+        worst = max(mine, key=lambda i: (POINTS[i.severity], i.impact), default=None)
+        points = POINTS[worst.severity] if worst else 0.0
+        value = max(0.0, 100 - points - (100 * affected / values if values else 0.0))
         dimensions.append(
             DimensionScore(
                 name,
-                name in checked,
-                None if value is None else round(value, 1),
-                None if value is None else band(value),
-                round(penalty, 2),
+                bool(checked),
+                round(value, 1) if checked else None,
+                band(value) if checked else None,
+                points,
+                worst.id if worst else None,
+                affected,
+                values,
                 [i.id for i in mine],
             )
         )
-    overall = round(max(0.0, 100 - sum(i.penalty for i in counted)), 1)
-    return overall, dimensions
+    scores = [d.score for d in dimensions if d.score is not None]
+    return (min(scores) if scores else 100.0), dimensions
 
 
 # ---------------------------------------------------------------- queries
@@ -1008,18 +1026,25 @@ def quality_reports(
     timeout_s: float,
     locale: str = "nl-NL",
     today: dt.date | None = None,
-    accepted: frozenset[str] = frozenset(),
+    accepted: frozenset[str] | None = None,
 ) -> list[QualityReport]:
     """The data-quality report of each step output in ``refs``. The steps are each other's
-    peers: an id in one that is unique in another links them (date order, missing ids)."""
+    peers: an id in one that is unique in another links them (date order, missing ids).
+    Accepted issues come from each step's ``quality.accept`` (or ``accepted`` for all)."""
     today = today or dt.date.today()
     steps = [Profiled(Step(plan, ref, target, timeout_s), today) for ref in refs]
+    accepts = [accepted if accepted is not None else accepted_in(plan, s.step.name) for s in steps]
     with ThreadPoolExecutor(max(1, getattr(target, "max_parallel", 1))) as pool:
         list(pool.map(Profiled.profile, steps))
         for step in steps:
             step.decide(steps)
         list(pool.map(Profiled.detail, steps))
-        return list(pool.map(lambda s: report(s, Words(locale), accepted), steps))
+        return list(pool.map(lambda s, a: report(s, Words(locale), a), steps, accepts))
+
+
+def accepted_in(plan: Plan, step: str) -> frozenset[str]:
+    settings = getattr(plan.checked.steps.get(step), "quality", None)
+    return frozenset(a.issue for a in settings.accept) if settings else frozenset()
 
 
 def report(step: Profiled, words: Words, accepted: frozenset[str]) -> QualityReport:
@@ -1042,8 +1067,10 @@ def report(step: Profiled, words: Words, accepted: frozenset[str]) -> QualityRep
         if status == "issue":
             issues.append(describe(candidate, step, words))
     issues.sort(key=lambda i: (-i.impact, i.id))
-    checked = {c.dimension for c in checks}
-    overall, dimensions = score(issues, checked, accepted)
+    counted = [i for i in issues if i.id not in accepted]
+    grid = cells(step, checks, counted, [i for i in issues if i.id in accepted])
+    overall, dimensions = score(counted, grid, step.rows)
+    check_ids = {c.id for c in checks}
     return QualityReport(
         step.step.name,
         step.step.source,
@@ -1053,13 +1080,17 @@ def report(step: Profiled, words: Words, accepted: frozenset[str]) -> QualityRep
         dimensions,
         issues,
         checks,
-        cells(step, checks, issues),
+        grid,
         sorted(accepted & {i.id for i in issues}),
+        sorted(accepted - check_ids),
     )
 
 
-def cells(step: Profiled, checks: list[CheckResult], issues: list[Issue]) -> list[Cell]:
-    """The heat map: per column and dimension the rows with a problem of that dimension."""
+def cells(
+    step: Profiled, checks: list[CheckResult], issues: list[Issue], accepted: list[Issue]
+) -> list[Cell]:
+    """The heat map: per column and dimension the rows with a problem of that dimension
+    (accepted issues left out, but marked)."""
     names = [c.name for c in step.step.columns]
     if any(c.columns == [ALL_COLUMNS] for c in checks):
         names.append(ALL_COLUMNS)
@@ -1067,6 +1098,9 @@ def cells(step: Profiled, checks: list[CheckResult], issues: list[Issue]) -> lis
     for check in checks:
         for column in check.columns:
             grid[(column, check.dimension)].checked = True
+    for issue in accepted:
+        for column in issue.columns:
+            grid[(column, issue.dimension)].accepted = True
     many: list[tuple[Cell, list[Issue]]] = []
     for cell in grid.values():
         mine = [i for i in issues if i.dimension == cell.dimension and cell.column in i.columns]
