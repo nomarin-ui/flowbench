@@ -35,9 +35,20 @@ interface DashboardProps {
   step: string
   dashboards: string[]
   onStep: (step: string) => void
+  /** Change the workflow (the data-quality fixes and acceptances). */
+  onChange?: (workflow: Workflow) => void
+  /** Show a step on the canvas. */
+  onReview?: (step: string) => void
 }
 
-export function Dashboard({ workflow, step, dashboards, onStep }: DashboardProps) {
+export function Dashboard({
+  workflow,
+  step,
+  dashboards,
+  onStep,
+  onChange,
+  onReview,
+}: DashboardProps) {
   const dark = useDarkMode()
   const [filters, setFilters] = useState<DashboardFilters>(NO_FILTERS)
   const { data, stale, loading, error, overview } = useDashboard(workflow, step, filters)
@@ -145,7 +156,14 @@ export function Dashboard({ workflow, step, dashboards, onStep }: DashboardProps
         </Card>
       </div>
 
-      <QualitySection workflow={workflow} step={step} locale={locale} dark={dark} />
+      <QualitySection
+        workflow={workflow}
+        step={step}
+        locale={locale}
+        dark={dark}
+        onChange={onChange}
+        onReview={onReview}
+      />
 
       <div className={stale ? 'dash-body stale' : 'dash-body'}>
         {workflow.steps[step]?.table !== undefined && (

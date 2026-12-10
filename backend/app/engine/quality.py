@@ -1150,9 +1150,20 @@ def affected_rows(
     return step.columns, [r[:-1] for r in rows], count
 
 
+def acceptances(plan: Plan, step: str) -> dict[str, Any]:
+    """The issues accepted as expected for ``step`` (issue id → its ``quality.accept`` entry).
+    For the end of a chain of fix steps these are the ones of the step they fix and of every
+    fix step in between, so adding or removing a fix step keeps them."""
+    root, fixes = fix_chain(plan, step)
+    found: dict[str, Any] = {}
+    for name in dict.fromkeys([root, *fixes, step]):
+        settings = getattr(plan.checked.steps.get(name), "quality", None)
+        found.update({a.issue: a for a in settings.accept} if settings else {})
+    return found
+
+
 def accepted_in(plan: Plan, step: str) -> frozenset[str]:
-    settings = getattr(plan.checked.steps.get(step), "quality", None)
-    return frozenset(a.issue for a in settings.accept) if settings else frozenset()
+    return frozenset(acceptances(plan, step))
 
 
 def report(step: Profiled, words: Words, accepted: frozenset[str]) -> QualityReport:

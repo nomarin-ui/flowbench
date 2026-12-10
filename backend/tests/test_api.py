@@ -567,6 +567,25 @@ def test_accepted_and_unused_acceptances_are_reported(client: TestClient) -> Non
     ]
 
 
+def test_acceptances_of_the_fixed_step_count_after_its_fix_steps(client: TestClient) -> None:
+    workflow = quality_workflow()
+    workflow["steps"]["customers"]["quality"] = {
+        "accept": [{"issue": "empty:region", "reason": "Region is optional"}]
+    }
+    workflow["steps"]["customers_fix_1"] = {
+        "tool": "unique", "input": "customers", "keys": ["email"],
+        "order_by": {"customer_id": "asc"}, "fixes": "customers",
+    }  # fmt: skip
+    workflow["steps"]["board"]["inputs"][2] = "customers_fix_1"
+    data = client.post("/api/quality", json={"workflow": workflow, "step": "board"}).json()
+    fixed = data["inputs"][2]
+    for report in (fixed["after"], fixed["before"]):
+        region = next(i for i in report["issues"] if i["id"] == "empty:region")
+        assert region["accepted"]["reason"] == "Region is optional"
+        assert report["unused_accepted"] == []
+    assert fixed["after"]["score"] == 100 and fixed["before"]["score"] < 100
+
+
 def test_quality_rows_are_the_affected_rows(client: TestClient) -> None:
     workflow = quality_workflow()
 

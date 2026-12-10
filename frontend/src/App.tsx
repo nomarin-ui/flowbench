@@ -362,6 +362,11 @@ function App() {
             step={shownDashboard}
             dashboards={dashboards}
             onStep={setDashboardStep}
+            onChange={change}
+            onReview={(step) => {
+              select(step)
+              setView('workflow')
+            }}
           />
         </Suspense>
       ) : (

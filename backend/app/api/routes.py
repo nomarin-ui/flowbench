@@ -42,6 +42,7 @@ from app.engine.quality import (
     GOOD,
     POINTS,
     InputQuality,
+    acceptances,
     affected_rows,
     dashboard_quality,
 )
@@ -388,9 +389,7 @@ def create_router(settings: Settings) -> APIRouter:
         plan, inputs = quality_of(request)
 
         def out(report: Any) -> QualityReportOut:
-            settings_ = getattr(plan.checked.steps.get(report.step), "quality", None)
-            accepts = {a.issue: a for a in settings_.accept} if settings_ else {}
-            return quality_report_out(report, accepts)
+            return quality_report_out(report, acceptances(plan, report.step))
 
         return DataQualityOut(
             step=request.step,

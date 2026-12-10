@@ -15,6 +15,7 @@ import type {
   QualityCellOut,
   QualityIssueOut,
   QualityReportOut,
+  QualityRowsOut,
   Severity,
 } from './api.ts'
 import { digits, formatValue } from './numbers.ts'
@@ -229,4 +230,40 @@ function escapeHtml(text: string): string {
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
   )
+}
+
+/** Today as YYYY-MM-DD, in local time (for `quality.accept` dates). */
+export function today(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+function plainValue(value: unknown): string {
+  if (value === null || value === undefined) return '(empty)'
+  if (typeof value === 'string') return value === '' ? "''" : value
+  return String(value)
+}
+
+/** A short message for whoever owns the data: what is wrong, what to do, a few example rows. */
+export function sourceMessage(
+  issue: QualityIssueOut,
+  report: QualityReportOut,
+  rows: QualityRowsOut,
+  locale: string,
+): string {
+  const n = (v: number) => formatValue(v, 'number', locale)
+  const where = issue.columns.map(columnLabel).join(', ')
+  const examples = rows.rows.map(
+    (row) => '- ' + rows.columns.map((c, i) => `${c.name}: ${plainValue(row[i])}`).join(', '),
+  )
+  return [
+    `Data quality: ${issue.title.toLowerCase()} in ${report.source} (${where})`,
+    '',
+    issue.explanation,
+    '',
+    `What to do: ${issue.source_advice}`,
+    '',
+    `Examples (${n(rows.rows.length)} of ${n(rows.row_count)} rows):`,
+    ...examples,
+  ].join('\n')
 }

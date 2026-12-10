@@ -433,12 +433,77 @@ test('10. data quality: scores per input and area, explained; a cell or issue sh
 
   // An issue's "Show rows" does the same for that issue.
   await quality
-    .getByRole('listitem', { name: 'Repeated values' })
+    .getByRole('listitem', { name: 'Repeated values (email)' })
     .getByRole('button', { name: 'Show rows' })
     .click()
   await expect(rows).toContainText('Rows with repeated values (email)')
   await rows.getByRole('button', { name: 'Close' }).click()
   await expect(rows).toHaveCount(0)
+})
+
+test('11. data quality: add fix steps, the score rises, review on canvas; accept and copy', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await openDashboardDemo(page)
+  await viewButton(page, 'Dashboard').click()
+  const quality = await qualityShown(page)
+  const inputs = quality.getByRole('group', { name: 'Input to check' })
+  await inputs.getByRole('button', { name: /^customers/ }).click()
+  const score = quality.getByRole('region', { name: 'Quality score' })
+  await expect(score).toContainText('84,7 / 100')
+
+  // Copy for the data owner: the advice and a few example rows on the clipboard.
+  const repeated = quality.getByRole('listitem', { name: 'Repeated values (email)' })
+  await repeated.getByRole('button', { name: 'Copy for the data owner' }).click()
+  await expect(repeated.getByRole('button', { name: 'Copied ✓' })).toBeVisible()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(copied).toContain('Data quality: repeated values in demo.sales.customers (email)')
+  expect(copied).toMatch(/Examples \(2 of 2 rows\):\r?\n- customer_id: \d+/)
+
+  // Add the suggested Unique step: the repeated e-mail addresses go, the score rises.
+  await repeated.getByRole('button', { name: 'Add fix step' }).click()
+  const notice = quality.getByRole('status', { name: 'Last change' })
+  await expect(notice).toContainText('Added the fix step customers_fix_1 (unique) after customers')
+  await expect(inputs.getByRole('button', { name: /^customers_fix_1/ })).toBeVisible()
+  await expect(score).toContainText('Before the fix steps 84,7 → now 94,7 (+10)')
+  await expect(quality.getByRole('listitem', { name: 'Repeated values (email)' })).toHaveCount(0)
+
+  // And the Formula for the empty regions: nothing left, 100.
+  const empty = quality.getByRole('listitem', { name: 'Empty values (region)' })
+  await empty.getByRole('button', { name: 'Add fix step' }).click()
+  await expect(score).toContainText('Before the fix steps 84,7 → now 100 (+15,3)')
+  await expect(score.getByRole('list', { name: 'Fix steps' })).toContainText('customers_fix_2')
+  await expect(quality.locator('.q-issues')).toContainText('No problems found.')
+  await scrollToTop(quality)
+  await shot(page, '11-quality-fixed')
+
+  // Review on canvas: the workflow view, the fix step selected, between customers and the rest.
+  await notice.getByRole('button', { name: 'Review on canvas' }).click()
+  await expect(node(page, 'customers_fix_2')).toBeVisible()
+  await expect(node(page, 'customers_fix_2')).toHaveClass(/selected/)
+  await expect(page.getByRole('complementary', { name: 'Step settings' })).toContainText('Formula')
+  await shot(page, '11-quality-canvas')
+
+  // Back on the dashboard: the customers fixes reach the revenue input too (it joins
+  // customers). Accept its negative revenue (refunds) as expected.
+  await viewButton(page, 'Dashboard').click()
+  const again = await qualityShown(page)
+  await again
+    .getByRole('group', { name: 'Input to check' })
+    .getByRole('button', { name: /^revenue/ })
+    .click()
+  await expect(again.locator('.q-issues')).not.toContainText('Empty values')
+  const negative = again.getByRole('listitem', { name: 'Negative numbers (revenue)' })
+  await negative.getByRole('button', { name: 'Accept as expected…' }).click()
+  await negative.getByLabel('Why is this expected?').fill('Refunds are negative')
+  await negative.getByLabel('Your name').fill('Tester')
+  await negative.getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect(negative).toContainText('Accepted as expected: “Refunds are negative” — Tester')
+  await expect(negative.getByRole('button', { name: 'Count it again' })).toBeVisible()
+  await expect(again.getByRole('region', { name: 'Validity' })).toContainText('100')
+  await shot(page, '11-quality-accepted')
 })
 
 test.describe('dark mode', () => {

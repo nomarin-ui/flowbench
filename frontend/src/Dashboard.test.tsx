@@ -292,7 +292,7 @@ test('the quality section shows the score, the areas, the explanation and the is
   expect(consistency.textContent).toContain('Not checked')
   // Issues by impact: the empty regions (impact 10) before the repeated id (impact 3).
   const issues = within(section()).getAllByRole('listitem', { name: /Empty values|Repeated ids/ })
-  expect(issues.map((i) => i.getAttribute('aria-label'))).toEqual(['Empty values', 'Repeated ids'])
+  expect(issues.map((i) => i.getAttribute('aria-label'))).toEqual(['Empty values (region)', 'Repeated ids (id)'])
   expect(issues[0].textContent).toContain('Medium')
   expect(issues[0].textContent).toContain('5 rows (5%)')
   expect(issues[0].textContent).toContain('In the workflow:')
@@ -311,7 +311,7 @@ test('a heat-map cell or an issue shows its rows; a clean cell does nothing', as
   })
   fireEvent.click(screen.getByRole('button', { name: 'cell id validity' }))
   expect(screen.getByRole('region', { name: 'Affected rows' })).toBeTruthy()
-  const repeated = within(section()).getByRole('listitem', { name: 'Repeated ids' })
+  const repeated = within(section()).getByRole('listitem', { name: 'Repeated ids (id)' })
   fireEvent.click(within(repeated).getByRole('button', { name: 'Show rows' }))
   await vi.waitFor(() => expect(callsTo(fetchMock, '/api/quality/rows')).toHaveLength(2))
   expect(JSON.parse(String(callsTo(fetchMock, '/api/quality/rows')[1][1].body)).issues)
@@ -330,11 +330,14 @@ test('accepted issues come last and unused acceptances are a warning', async () 
   backend([ok(answer())], ok({ ...quality(), inputs: [{ input: 'sales', after: data,
     before: report({ score: 70.2, band: 'attention' }), fixes: ['fix_1'] }] })) // prettier-ignore
   render(<Dashboard workflow={WORKFLOW} step="board" dashboards={['board']} onStep={() => {}} />)
-  const warning = await screen.findByRole('status')
+  const warning = await screen.findByRole('status', { name: 'Unused acceptances' })
   expect(warning.textContent).toContain('An acceptance in sales no longer matches any check')
   expect(warning.textContent).toContain('empty:fax — “Nobody faxes”')
   const issues = within(section()).getAllByRole('listitem', { name: /Empty values|Repeated ids/ })
-  expect(issues.map((i) => i.getAttribute('aria-label'))).toEqual(['Repeated ids', 'Empty values'])
+  expect(issues.map((i) => i.getAttribute('aria-label'))).toEqual([
+    'Repeated ids (id)',
+    'Empty values (region)',
+  ])
   expect(issues[1].textContent).toContain('Accepted as expected: “New stores” — Ann, 2026-12-10')
   const score = screen.getByRole('region', { name: 'Quality score' })
   expect(score.textContent).toContain('Before the fix steps 70,2 → now 84,5 (+14,3)')
@@ -347,3 +350,129 @@ test('a failed quality request is shown in the section only', async () => {
   expect(await screen.findByText('€ 3,4M')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+function renderEditable() {
+  const onChange = vi.fn()
+  const onReview = vi.fn()
+  render(
+    <Dashboard workflow={WORKFLOW} step="board" dashboards={['board']} onStep={() => {}}
+      onChange={onChange} onReview={onReview} />,
+  ) // prettier-ignore
+  return { onChange, onReview }
+}
+
+test('Add fix step inserts the suggested step after the input; Review and Undo', async () => {
+  backend([ok(answer())])
+  const { onChange, onReview } = renderEditable()
+  const empty = await within(section()).findByRole('listitem', { name: 'Empty values (region)' })
+  // The repeated id has no automatic fix: no button.
+  const repeated = within(section()).getByRole('listitem', { name: 'Repeated ids (id)' })
+  expect(within(repeated).queryByRole('button', { name: 'Add fix step' })).toBeNull()
+  fireEvent.click(within(empty).getByRole('button', { name: 'Add fix step' }))
+  const changed = onChange.mock.lastCall![0] as Workflow
+  expect(changed.steps.sales_fix_1).toEqual({
+    tool: 'formula', input: 'sales', set: { region: "COALESCE(region, 'Unknown')" },
+    fixes: 'sales',
+  }) // prettier-ignore
+  expect(changed.steps.board.inputs).toEqual(['sales_fix_1'])
+  const notice = screen.getByRole('status', { name: 'Last change' })
+  expect(notice.textContent).toContain('Added the fix step sales_fix_1 (formula) after sales')
+  fireEvent.click(within(notice).getByRole('button', { name: 'Review on canvas' }))
+  expect(onReview).toHaveBeenCalledWith('sales_fix_1')
+  fireEvent.click(within(notice).getByRole('button', { name: 'Undo' }))
+  // Undo works on the workflow shown (here still the original): the fix step is not in it.
+  expect((onChange.mock.lastCall![0] as Workflow).steps).toEqual(WORKFLOW.steps)
+}) // prettier-ignore
+
+test('Accept as expected asks why, remembers the name, and writes quality.accept', async () => {
+  localStorage.setItem('flowbench.quality.by', 'Ann')
+  backend([ok(answer())])
+  const { onChange } = renderEditable()
+  const empty = await within(section()).findByRole('listitem', { name: 'Empty values (region)' })
+  fireEvent.click(within(empty).getByRole('button', { name: 'Accept as expected…' }))
+  const form = within(empty).getByRole('form', { name: 'Accept empty values as expected' })
+  const accept = within(form).getByRole('button', { name: 'Accept' }) as HTMLButtonElement
+  expect(accept.disabled).toBe(true) // a reason is required
+  expect((within(form).getByLabelText('Your name') as HTMLInputElement).value).toBe('Ann')
+  fireEvent.change(within(form).getByLabelText('Why is this expected?'), {
+    target: { value: 'New stores have no region yet' },
+  })
+  fireEvent.change(within(form).getByLabelText('Your name'), { target: { value: 'Bo' } })
+  fireEvent.click(accept)
+  const changed = onChange.mock.lastCall![0] as Workflow
+  expect(changed.steps.sales.quality).toEqual({
+    accept: [{ issue: 'empty:region', reason: 'New stores have no region yet', by: 'Bo',
+               date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) }],
+  }) // prettier-ignore
+  expect(localStorage.getItem('flowbench.quality.by')).toBe('Bo')
+  expect(screen.getByRole('status', { name: 'Last change' }).textContent).toContain(
+    'Accepted “empty values” in sales as expected',
+  )
+})
+
+test('an unused acceptance can be removed; an accepted issue can count again', async () => {
+  const data = report({ unused_accepted: [{ issue: 'empty:fax', reason: 'Nobody faxes' }] })
+  data.issues[0] = { ...data.issues[0], accepted: { issue: 'empty:region', reason: 'Fine' } }
+  const workflow: Workflow = {
+    ...WORKFLOW,
+    steps: { ...WORKFLOW.steps, sales: { ...WORKFLOW.steps.sales, quality: { accept: [
+      { issue: 'empty:region', reason: 'Fine' }, { issue: 'empty:fax', reason: 'Nobody faxes' },
+    ] } } },
+  } // prettier-ignore
+  backend([ok(answer())], ok({ ...quality(), inputs: [{ input: 'sales', after: data,
+    before: null, fixes: [] }] })) // prettier-ignore
+  const onChange = vi.fn()
+  render(
+    <Dashboard workflow={workflow} step="board" dashboards={['board']} onStep={() => {}}
+      onChange={onChange} />,
+  ) // prettier-ignore
+  const unused = await screen.findByRole('status', { name: 'Unused acceptances' })
+  fireEvent.click(
+    within(unused).getByRole('button', { name: 'Remove the acceptance of empty:fax' }),
+  )
+  expect((onChange.mock.lastCall![0] as Workflow).steps.sales.quality).toEqual({
+    accept: [{ issue: 'empty:region', reason: 'Fine' }],
+  })
+  const empty = within(section()).getByRole('listitem', { name: 'Empty values (region)' })
+  expect(within(empty).queryByRole('button', { name: 'Accept as expected…' })).toBeNull()
+  fireEvent.click(within(empty).getByRole('button', { name: 'Count it again' }))
+  expect((onChange.mock.lastCall![0] as Workflow).steps.sales.quality).toEqual({
+    accept: [{ issue: 'empty:fax', reason: 'Nobody faxes' }],
+  })
+})
+
+test('Copy for the data owner copies the advice with a few example rows', async () => {
+  const writeText = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const fetchMock = backend([ok(answer())])
+  render(<Dashboard workflow={WORKFLOW} step="board" dashboards={['board']} onStep={() => {}} />)
+  const empty = await within(section()).findByRole('listitem', { name: 'Empty values (region)' })
+  // Without onChange the section only shows: no buttons that change the workflow.
+  expect(within(empty).queryByRole('button', { name: 'Add fix step' })).toBeNull()
+  fireEvent.click(within(empty).getByRole('button', { name: 'Copy for the data owner' }))
+  expect(await within(empty).findByRole('button', { name: 'Copied ✓' })).toBeTruthy()
+  const [[, init]] = callsTo(fetchMock, '/api/quality/rows')
+  expect(JSON.parse(String(init.body))).toMatchObject({ issues: ['empty:region'], limit: 5 })
+  expect(writeText).toHaveBeenCalledWith(
+    [
+      'Data quality: empty values in demo.sales.orders (region)',
+      '',
+      '5 rows of 100 (5%) have no region.',
+      '',
+      'What to do: Fill in the missing values.',
+      '',
+      'Examples (1 of 5 rows):',
+      '- region: (empty)',
+    ].join('\n'),
+  )
+})
+
+test('when the clipboard refuses, the message is shown to copy by hand', async () => {
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: () => Promise.reject(new Error('no')) } })
+  backend([ok(answer())])
+  render(<Dashboard workflow={WORKFLOW} step="board" dashboards={['board']} onStep={() => {}} />)
+  const empty = await within(section()).findByRole('listitem', { name: 'Empty values (region)' })
+  fireEvent.click(within(empty).getByRole('button', { name: 'Copy for the data owner' }))
+  const text = await within(empty).findByRole('textbox', { name: 'Message for the data owner' })
+  expect((text as HTMLTextAreaElement).value).toContain('What to do: Fill in the missing values.')
+}) // prettier-ignore
