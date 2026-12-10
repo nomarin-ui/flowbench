@@ -18,17 +18,33 @@ from pydantic import BaseModel, Field
 
 from app.api.schemas import (
     DashboardOut,
+    DataQualityOut,
+    InputQualityOut,
     PlanOut,
+    QualityReportOut,
+    QualityRowsOut,
     SavedOut,
     TableOut,
     WorkflowSummary,
+    column_out,
     dashboard_out,
+    json_value,
     plan_out,
+    quality_report_out,
     table_out,
 )
 from app.engine.compiler import CompileError
-from app.engine.dashboard import DashboardError, Filters, dashboard_data
+from app.engine.dashboard import DashboardError, Filters, dashboard_data, dashboard_plan
 from app.engine.planner import Plan, plan_workflow
+from app.engine.quality import (
+    ATTENTION,
+    EXPLANATION,
+    GOOD,
+    POINTS,
+    InputQuality,
+    affected_rows,
+    dashboard_quality,
+)
 from app.engine.runner import all_outputs, parse_refs, run_outputs
 from app.engine.tools.base import PlanContext
 from app.engine.workflow import (
@@ -56,18 +72,31 @@ EXAMPLE_WORKFLOW: dict[str, Any] = {
         "orders": {"tool": "input", "table": "demo.sales.orders"},
         "customers": {"tool": "input", "table": "demo.sales.customers"},
         "with_order": {"tool": "join", "left": "lines", "right": "orders", "keys": ["order_id"]},
-        "with_cust": {"tool": "join", "left": "with_order", "right": "customers",
-                      "keys": ["customer_id"]},
-        "revenue": {"tool": "formula", "input": "with_cust",
-                    "set": {"revenue": "quantity * unit_price * (1 - discount)"}},
-        "this_year": {"tool": "filter", "input": "revenue",
-                      "where": "order_date >= DATE '2026-01-01'"},
-        "by_region": {"tool": "summarize", "input": "this_year", "group_by": ["region"],
-                      "measures": {"revenue": {"sum": "revenue"},
-                                   "orders": {"count_distinct": "order_id"}}},
+        "with_cust": {
+            "tool": "join",
+            "left": "with_order",
+            "right": "customers",
+            "keys": ["customer_id"],
+        },
+        "revenue": {
+            "tool": "formula",
+            "input": "with_cust",
+            "set": {"revenue": "quantity * unit_price * (1 - discount)"},
+        },
+        "this_year": {
+            "tool": "filter",
+            "input": "revenue",
+            "where": "order_date >= DATE '2026-01-01'",
+        },
+        "by_region": {
+            "tool": "summarize",
+            "input": "this_year",
+            "group_by": ["region"],
+            "measures": {"revenue": {"sum": "revenue"}, "orders": {"count_distinct": "order_id"}},
+        },
         "ranked": {"tool": "sort", "input": "by_region", "by": {"revenue": "desc"}},
     },
-}  # fmt: skip
+}
 
 WorkflowBody = Annotated[
     dict[str, Any],
@@ -84,8 +113,8 @@ class RunRequest(BaseModel):
     )
 
 
-class DashboardCache:
-    """Recent dashboard answers, so going back to an earlier filter is instant.
+class ResultCache:
+    """Recent answers (dashboard, data quality), so going back to an earlier filter is instant.
 
     Keyed on the dashboard step and the steps feeding it (not the layout or other steps), the
     filters, ``overview`` and the data's version. Answers with a failed tile are not kept, and
@@ -94,10 +123,10 @@ class DashboardCache:
 
     def __init__(self, size: int = 64, ttl_s: float = 600) -> None:
         self.size, self.ttl_s = size, ttl_s
-        self._items: OrderedDict[str, tuple[float, DashboardOut]] = OrderedDict()
+        self._items: OrderedDict[str, tuple[float, Any]] = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, key: str) -> DashboardOut | None:
+    def get(self, key: str) -> Any:
         with self._lock:
             item = self._items.get(key)
             if item is None or time.monotonic() - item[0] > self.ttl_s:
@@ -106,12 +135,15 @@ class DashboardCache:
             self._items.move_to_end(key)
             return item[1]
 
-    def put(self, key: str, value: DashboardOut) -> None:
+    def put(self, key: str, value: Any) -> None:
         with self._lock:
             self._items[key] = (time.monotonic(), value)
             self._items.move_to_end(key)
             while len(self._items) > self.size:
                 self._items.popitem(last=False)
+
+
+DashboardCache = ResultCache
 
 
 def upstream_chain(plan: Plan, step: str) -> list[str]:
@@ -150,9 +182,22 @@ class DashboardRequest(BaseModel):
     )
 
 
+class QualityRequest(BaseModel):
+    workflow: dict[str, Any] = Field(examples=[EXAMPLE_WORKFLOW])
+    step: str = Field(description="The dashboard step whose inputs are checked")
+
+
+class QualityRowsRequest(QualityRequest):
+    input: str = Field(description="One of the dashboard's inputs, as the dashboard names it")
+    before: bool = Field(False, description="Rows of the step its fix steps fix")
+    issues: list[str] = Field(min_length=1, description="Issue ids: rows with any of them")
+    limit: int | None = Field(None, ge=1, description="At most this many rows (default 1,000)")
+
+
 def create_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api")
-    dashboard_cache = DashboardCache()
+    dashboard_cache = ResultCache()
+    quality_cache = ResultCache(size=16)
 
     def data_version() -> list[int]:
         files = (settings.demo_db, settings.uploads_db)
@@ -244,9 +289,12 @@ def create_router(settings: Settings) -> APIRouter:
         except CompileError as exc:
             raise HTTPException(422, {"issues": [{"step": None, "message": str(exc)}]}) from exc
         results = run_outputs(
-            plan, target, outputs,
-            max_rows=settings.preview_rows, timeout_s=settings.query_timeout_s,
-        )  # fmt: skip
+            plan,
+            target,
+            outputs,
+            max_rows=settings.preview_rows,
+            timeout_s=settings.query_timeout_s,
+        )
         return plan_out(plan, results)
 
     @router.post("/dashboard")
@@ -260,19 +308,35 @@ def create_router(settings: Settings) -> APIRouter:
             raise HTTPException(422, {"issues": [issue_out_dict(i) for i in extra]})
         filters = Filters(request.filters, request.date_from, request.date_to)
         chain = {name: parsed.steps[name] for name in upstream_chain(plan, request.step)}
-        key = hashlib.sha256(json.dumps(
-            [parsed.connection, chain, request.step, sorted(request.filters.items()),
-             request.date_from, request.date_to, request.overview, data_version()],
-            sort_keys=True, default=str,
-        ).encode()).hexdigest()  # fmt: skip
+        key = hashlib.sha256(
+            json.dumps(
+                [
+                    parsed.connection,
+                    chain,
+                    request.step,
+                    sorted(request.filters.items()),
+                    request.date_from,
+                    request.date_to,
+                    request.overview,
+                    data_version(),
+                ],
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()
         cached = dashboard_cache.get(key)
         if cached is not None:
             return cached
         try:
             data = dashboard_data(
-                plan, request.step, target, filters, overview=request.overview,
-                max_rows=settings.preview_rows, timeout_s=settings.query_timeout_s,
-            )  # fmt: skip
+                plan,
+                request.step,
+                target,
+                filters,
+                overview=request.overview,
+                max_rows=settings.preview_rows,
+                timeout_s=settings.query_timeout_s,
+            )
         except DashboardError as exc:
             raise HTTPException(
                 422, {"issues": [{"step": request.step, "message": str(exc)}]}
@@ -283,6 +347,118 @@ def create_router(settings: Settings) -> APIRouter:
         if not has_failed_tile(answer):
             dashboard_cache.put(key, answer)
         return answer
+
+    def quality_of(request: QualityRequest) -> tuple[Plan, list[InputQuality]]:
+        """The (cached) data quality of a dashboard's inputs."""
+        parsed = _parse(request.workflow)
+        plan, extra, target = plan_for(parsed)
+        if extra or target is None:
+            raise HTTPException(422, {"issues": [issue_out_dict(i) for i in extra]})
+        try:
+            dashboard_plan(plan, request.step)
+        except DashboardError as exc:
+            raise HTTPException(
+                422, {"issues": [{"step": request.step, "message": str(exc)}]}
+            ) from exc
+        chain = {name: parsed.steps[name] for name in upstream_chain(plan, request.step)}
+        key = hashlib.sha256(
+            json.dumps(
+                [parsed.connection, chain, request.step, data_version(), dt.date.today()],
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()
+        cached = quality_cache.get(key)
+        if cached is None:
+            try:
+                cached = dashboard_quality(
+                    plan, request.step, target, timeout_s=settings.query_timeout_s
+                )
+            except QueryError as exc:
+                raise HTTPException(500, f"the data-quality query failed: {exc}") from exc
+            quality_cache.put(key, cached)
+        return plan, cached
+
+    @router.post("/quality")
+    def quality(request: QualityRequest) -> DataQualityOut:
+        """Data quality of a dashboard's inputs: a score per input and dimension, the checks
+        that ran, a heat map (column × dimension) and the issues by impact, each with a fix
+        step and advice for the data owner. An input made of fix steps (``fixes:``) also has
+        its score before the fixes. Calculated where the data lives, not filtered."""
+        plan, inputs = quality_of(request)
+
+        def out(report: Any) -> QualityReportOut:
+            settings_ = getattr(plan.checked.steps.get(report.step), "quality", None)
+            accepts = {a.issue: a for a in settings_.accept} if settings_ else {}
+            return quality_report_out(report, accepts)
+
+        return DataQualityOut(
+            step=request.step,
+            explanation=EXPLANATION,
+            points=dict(POINTS),
+            bands={"good": GOOD, "attention": ATTENTION},
+            inputs=[
+                InputQualityOut(
+                    input=i.input,
+                    after=out(i.after),
+                    before=out(i.before) if i.before else None,
+                    fixes=i.fixes,
+                )
+                for i in inputs
+            ],
+        )
+
+    @router.post("/quality/rows")
+    def quality_rows(request: QualityRowsRequest) -> QualityRowsOut:
+        """The rows with any of the given issues (e.g. a heat-map cell), first rows by id."""
+        _, inputs = quality_of(request)
+        found = next((i for i in inputs if i.input == request.input), None)
+        if found is None:
+            raise HTTPException(
+                422,
+                {
+                    "issues": [
+                        {
+                            "step": request.step,
+                            "message": f"{request.input!r} is not an input of {request.step!r}",
+                        }
+                    ]
+                },
+            )
+        report = found.before if request.before else found.after
+        if report is None:
+            raise HTTPException(
+                422,
+                {
+                    "issues": [
+                        {"step": request.step, "message": f"{request.input!r} has no fix steps"}
+                    ]
+                },
+            )
+        by_id = {i.id: i for i in report.issues}
+        unknown = [i for i in request.issues if i not in by_id]
+        if unknown:
+            raise HTTPException(
+                422,
+                {
+                    "issues": [
+                        {"step": report.step, "message": f"no such issue: {', '.join(unknown)}"}
+                    ]
+                },
+            )
+        limit = min(request.limit or settings.preview_rows, settings.preview_rows)
+        try:
+            columns, rows, count = affected_rows(
+                found.profiles[report.step], [by_id[i] for i in request.issues], limit
+            )
+        except QueryError as exc:
+            raise HTTPException(500, f"the query failed: {exc}") from exc
+        return QualityRowsOut(
+            columns=[column_out(c) for c in columns],
+            rows=[[json_value(v) for v in row] for row in rows],
+            row_count=count,
+            truncated=count > len(rows),
+        )
 
     @router.get("/workflows")
     def list_workflows() -> list[WorkflowSummary]:
@@ -320,9 +496,15 @@ def create_router(settings: Settings) -> APIRouter:
         if parsed.name != name:
             raise HTTPException(
                 422,
-                {"issues": [{"step": None,
-                             "message": f"the workflow is named {parsed.name!r}, not {name!r}"}]},
-            )  # fmt: skip
+                {
+                    "issues": [
+                        {
+                            "step": None,
+                            "message": f"the workflow is named {parsed.name!r}, not {name!r}",
+                        }
+                    ]
+                },
+            )
         try:
             path = save_workflow_file(settings.workflows_dir, parsed)
         except WorkflowFormatError as exc:

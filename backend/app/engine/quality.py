@@ -52,6 +52,7 @@ from app.engine.columns import quoted
 from app.engine.compiler import build_query
 from app.engine.numbers import digits, format_value
 from app.engine.planner import Plan
+from app.engine.workflow import split_ref, step_inputs
 from app.targets.base import Column, ExecutionTarget
 
 DIMENSIONS = ("completeness", "uniqueness", "validity", "consistency")
@@ -1031,6 +1032,31 @@ def quality_reports(
     """The data-quality report of each step output in ``refs``. The steps are each other's
     peers: an id in one that is unique in another links them (date order, missing ids).
     Accepted issues come from each step's ``quality.accept`` (or ``accepted`` for all)."""
+    return [
+        report
+        for _, report in run_quality(
+            plan,
+            refs,
+            target,
+            timeout_s=timeout_s,
+            locale=locale,
+            today=today,
+            accepted=accepted,
+        )
+    ]
+
+
+def run_quality(
+    plan: Plan,
+    refs: list[str],
+    target: ExecutionTarget,
+    *,
+    timeout_s: float,
+    locale: str = "nl-NL",
+    today: dt.date | None = None,
+    accepted: frozenset[str] | None = None,
+) -> list[tuple[Profiled, QualityReport]]:
+    """``quality_reports``, keeping each step's profile (to fetch the affected rows later)."""
     today = today or dt.date.today()
     steps = [Profiled(Step(plan, ref, target, timeout_s), today) for ref in refs]
     accepts = [accepted if accepted is not None else accepted_in(plan, s.step.name) for s in steps]
@@ -1039,7 +1065,89 @@ def quality_reports(
         for step in steps:
             step.decide(steps)
         list(pool.map(Profiled.detail, steps))
-        return list(pool.map(lambda s, a: report(s, Words(locale), a), steps, accepts))
+        reports = list(pool.map(lambda s, a: report(s, Words(locale), a), steps, accepts))
+    return list(zip(steps, reports, strict=True))
+
+
+@dataclass
+class InputQuality:
+    """One input of a dashboard: its quality now, and before its fix steps (if any)."""
+
+    input: str  # as the dashboard names it
+    after: QualityReport
+    before: QualityReport | None  # the step the fix steps fix
+    fixes: list[str]  # the fix steps, in order
+    profiles: dict[str, Profiled] = field(default_factory=dict, repr=False)  # by step name
+
+
+def fix_chain(plan: Plan, step: str) -> tuple[str, list[str]]:
+    """The step that ``step``'s fix steps fix, and those fix steps in order (none: itself)."""
+    config = plan.checked.steps.get(step)
+    root = getattr(config, "fixes", None)
+    if root is None:
+        return step, []
+    chain, name = [], step
+    while name != root and name in plan.checked.steps:
+        chain.append(name)
+        refs = step_inputs(plan.checked.steps[name])
+        if not refs:
+            break
+        name = split_ref(refs[0])[0]
+    return root, [n for n in reversed(chain) if getattr(plan.checked.steps[n], "fixes", None)]
+
+
+def dashboard_quality(
+    plan: Plan,
+    dashboard: str,
+    target: ExecutionTarget,
+    *,
+    timeout_s: float,
+    today: dt.date | None = None,
+) -> list[InputQuality]:
+    """The quality of a dashboard's inputs (in the dashboard's locale), and of the steps they
+    fix when an input is the end of a chain of fix steps (the "before")."""
+    step_plan = plan.steps[dashboard]
+    config = plan.checked.steps[dashboard]
+    locale = getattr(config, "locale", "nl-NL")
+    names = list(config.inputs)
+    refs = [f"{s}.{p}" for s, p in step_plan.inputs]
+    kw = {"timeout_s": timeout_s, "locale": locale, "today": today}
+    after = run_quality(plan, refs, target, **kw)
+    chains = [fix_chain(plan, split_ref(name)[0]) for name in names]
+    roots = [root for root, fixes in chains if fixes]
+    before = dict(zip(roots, run_quality(plan, roots, target, **kw), strict=True)) if roots else {}
+    result = []
+    for name, (profile, report), (root, fixes) in zip(names, after, chains, strict=True):
+        earlier = before.get(root) if fixes else None
+        profiles = {report.step: profile}
+        if earlier is not None:
+            profiles[root] = earlier[0]
+        result.append(InputQuality(name, report, earlier[1] if earlier else None, fixes, profiles))
+    return result
+
+
+def affected_rows(
+    profile: Profiled, issues: list[Issue], max_rows: int
+) -> tuple[list[Column], list[tuple[Any, ...]], int]:
+    """The rows with any of these issues (at most ``max_rows``, in id order) and how many
+    there are in all."""
+    step = profile.step
+    columns = [quoted(c.name) for c in step.columns]
+    total = exp.alias_(exp.Window(this=exp.Count(this=exp.Star())), "_total")
+    condition = exp.or_(*(i.predicate.copy() for i in issues)) if issues else exp.false()
+    first_id = next((c.name for c in step.columns if is_id(c.name)), None)
+    order = [exp.Ordered(this=quoted(first_id))] if first_id else None
+    query = step.select(
+        [*columns, total],
+        helpers=profile.helpers + profile.link_columns(),
+        joins=profile.joins(),
+        where=condition,
+        order=order,
+        limit=max_rows,
+    )
+    rows = step.run(query, max_rows)
+    count = rows[0][-1] if rows else 0
+    return step.columns, [r[:-1] for r in rows], count
 
 
 def accepted_in(plan: Plan, step: str) -> frozenset[str]:

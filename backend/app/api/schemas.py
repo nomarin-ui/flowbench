@@ -136,7 +136,7 @@ def _result_out(result: OutputResult) -> ResultOut:
                 max=json_value(p.max),
             )
             for p in result.profile
-        ],  # fmt: skip
+        ],
         warnings=result.warnings,
         error=result.error,
     )
@@ -259,15 +259,32 @@ def dashboard_out(data: DashboardData) -> DashboardOut:
         locale=data.locale,
         period=PeriodOut(**vars(period)) if period else None,
         kpis=[
-            KpiOut(label=k.label, function=k.function, column=k.column, format=k.format,
-                   value=json_value(k.value), current=json_value(k.current),
-                   previous=json_value(k.previous), change=k.change, error=k.error)
+            KpiOut(
+                label=k.label,
+                function=k.function,
+                column=k.column,
+                format=k.format,
+                value=json_value(k.value),
+                current=json_value(k.current),
+                previous=json_value(k.previous),
+                change=k.change,
+                error=k.error,
+            )
             for k in data.kpis
         ],
         charts=[
-            ChartOut(label=c.label, type=c.type, x=c.x, x_type=c.x_type, function=c.function,
-                     column=c.column, format=c.format, total_categories=c.total_categories,
-                     points=[(json_value(x), json_value(y)) for x, y in c.points], error=c.error)
+            ChartOut(
+                label=c.label,
+                type=c.type,
+                x=c.x,
+                x_type=c.x_type,
+                function=c.function,
+                column=c.column,
+                format=c.format,
+                total_categories=c.total_categories,
+                points=[(json_value(x), json_value(y)) for x, y in c.points],
+                error=c.error,
+            )
             for c in data.charts
         ],
         table=TableDataOut(
@@ -276,18 +293,171 @@ def dashboard_out(data: DashboardData) -> DashboardOut:
             row_count=data.table.row_count,
             truncated=data.table.truncated,
             error=data.table.error,
-        ) if data.table else None,
+        )
+        if data.table
+        else None,
         filter_options=[
-            FilterOptionsOut(column=f.column, values=[json_value(v) for v in f.values],
-                             more=f.more)
+            FilterOptionsOut(column=f.column, values=[json_value(v) for v in f.values], more=f.more)
             for f in data.filter_options
         ],
         date_range=(json_value(data.date_range[0]), json_value(data.date_range[1]))
-        if data.date_range else None,
+        if data.date_range
+        else None,
         highlights=[HighlightOut(**vars(h)) for h in data.highlights],
         quality=[
-            QualityOut(source=q.source, row_count=q.row_count, duplicate_rows=q.duplicate_rows,
-                       columns=[ColumnQualityOut(**vars(c)) for c in q.columns])
+            QualityOut(
+                source=q.source,
+                row_count=q.row_count,
+                duplicate_rows=q.duplicate_rows,
+                columns=[ColumnQualityOut(**vars(c)) for c in q.columns],
+            )
             for q in data.quality
         ],
-    )  # fmt: skip
+    )
+
+
+# ---------------------------------------------------------------- data quality
+
+
+class AcceptOut(BaseModel):
+    issue: str
+    reason: str
+    by: str | None = None
+    date: str | None = None
+
+
+class QualityIssueOut(BaseModel):
+    id: str = Field(description="check:column(s), the same in every run (use it to accept)")
+    kind: str
+    dimension: Literal["completeness", "uniqueness", "validity", "consistency"]
+    columns: list[str] = Field(description='"*" for checks on whole rows')
+    severity: Literal["high", "medium", "low"]
+    affected: int = Field(description="rows with this problem")
+    rows: int
+    share: float
+    impact: int = Field(description="affected rows × 3 (high), 2 (medium) or 1 (low)")
+    title: str
+    explanation: str
+    fix: dict[str, Any] | None = Field(description="a step config that fixes it (no input)")
+    fix_note: str
+    source_advice: str
+    accepted: AcceptOut | None = Field(None, description="accepted as expected: not counted")
+
+
+class QualityCheckOut(BaseModel):
+    id: str
+    kind: str
+    dimension: str
+    columns: list[str]
+    affected: int
+    status: Literal["passed", "issue", "not_reported"]
+    note: str
+
+
+class QualityCellOut(BaseModel):
+    column: str
+    dimension: str
+    checked: bool
+    affected: int
+    share: float
+    severity: Literal["high", "medium", "low"] | None
+    accepted: bool
+
+
+class DimensionOut(BaseModel):
+    name: str
+    checked: bool
+    score: float | None
+    band: Literal["good", "attention", "poor"] | None
+    points: float = Field(description="of its most severe issue")
+    worst: str | None
+    affected_values: int
+    checked_values: int
+    issues: list[str]
+
+
+class QualityReportOut(BaseModel):
+    step: str
+    source: str
+    rows: int
+    score: float
+    band: Literal["good", "attention", "poor"]
+    dimensions: list[DimensionOut]
+    issues: list[QualityIssueOut]
+    checks: list[QualityCheckOut]
+    cells: list[QualityCellOut]
+    unused_accepted: list[AcceptOut] = Field(description="acceptances that match no check")
+
+
+class InputQualityOut(BaseModel):
+    input: str = Field(description="as the dashboard names it")
+    after: QualityReportOut = Field(description="the data the dashboard reads")
+    before: QualityReportOut | None = Field(description="before the fix steps, if any")
+    fixes: list[str] = Field(description="the fix steps, in order")
+
+
+class DataQualityOut(BaseModel):
+    step: str
+    explanation: str
+    points: dict[str, float]
+    bands: dict[str, float]
+    inputs: list[InputQualityOut]
+
+
+class QualityRowsOut(BaseModel):
+    columns: list[ColumnOut]
+    rows: list[list[Any]]
+    row_count: int
+    truncated: bool
+
+
+def quality_report_out(report: Any, accepts: dict[str, Any]) -> QualityReportOut:
+    """``accepts``: issue id → the step's acceptance (from ``quality.accept``)."""
+
+    def accept_out(issue_id: str) -> AcceptOut | None:
+        a = accepts.get(issue_id)
+        return AcceptOut(issue=a.issue, reason=a.reason, by=a.by, date=a.date) if a else None
+
+    rows = report.rows
+    return QualityReportOut(
+        step=report.step,
+        source=report.source,
+        rows=rows,
+        score=report.score,
+        band=report.band,
+        dimensions=[DimensionOut(**vars(d)) for d in report.dimensions],
+        issues=[
+            QualityIssueOut(
+                id=i.id,
+                kind=i.kind,
+                dimension=i.dimension,
+                columns=i.columns,
+                severity=i.severity,
+                affected=i.affected,
+                rows=i.rows,
+                share=i.share,
+                impact=i.impact,
+                title=i.title,
+                explanation=i.explanation,
+                fix=i.fix,
+                fix_note=i.fix_note,
+                source_advice=i.source_advice,
+                accepted=accept_out(i.id) if i.id in report.accepted else None,
+            )
+            for i in report.issues
+        ],
+        checks=[QualityCheckOut(**vars(c)) for c in report.checks],
+        cells=[
+            QualityCellOut(
+                column=c.column,
+                dimension=c.dimension,
+                checked=c.checked,
+                affected=c.affected,
+                share=c.affected / rows if rows else 0.0,
+                severity=c.severity,
+                accepted=c.accepted,
+            )
+            for c in report.cells
+        ],
+        unused_accepted=[a for i in report.unused_accepted if (a := accept_out(i))],
+    )
