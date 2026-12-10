@@ -247,8 +247,8 @@ lives **inside the existing dashboard** (replacing its data-quality panel), not 
 
 ## Scope
 
-- Current phase: **Phase 2 (dashboard)**, on branch `phase-2-dashboard`. Phase 1 is merged
-  into `main`.
+- Current phase: **Phase 2b (data quality)**, on branch `phase-2b-data-quality` (made from
+  `phase-2-dashboard`, which is not merged yet). Phase 1 is merged into `main`.
 - Do **not** start Phase 3 (Databricks, Entra ID) or anything later until explicitly told.
 
 ## Folder layout
@@ -267,7 +267,9 @@ flowbench/
 │   │   ├── demo_data.py  # seeded demo data generator (npm run demo-data)
 │   │   ├── engine/       # workflow.py (format, YAML), graph.py (checks, order),
 │   │   │                 # expressions.py, columns.py, planner.py, compiler.py,
-│   │   │                 # runner.py (preview + profile), tools/ (one module per tool)
+│   │   │                 # runner.py (preview + profile), tools/ (one module per tool),
+│   │   │                 # dashboard.py + insights.py (dashboard numbers, highlights),
+│   │   │                 # quality.py (data-quality checks, scores, fixes), numbers.py
 │   │   └── targets/      # execution targets: base.py (interface), duckdb_target.py
 │   └── tests/
 ├── frontend/             # Vite React-TS app
@@ -283,7 +285,10 @@ flowbench/
 │                         # Dashboard.tsx (dashboard screen), Chart.tsx + chartOptions.ts (ECharts),
 │                         # dashboard.ts (suggestions, filters, URL hash), useDashboard.ts (fetch,
 │                         # 300 ms wait, cache), numbers.ts (+ format-cases.json, shared with the
-│                         # backend's numbers.py), useDarkMode.ts; tests as *.test.ts(x)
+│                         # backend's numbers.py), useDarkMode.ts;
+│                         # QualitySection.tsx (data quality in the dashboard), Heatmap.tsx,
+│                         # quality.ts (labels, heat-map options, copy text), useQuality.ts;
+│                         # tests as *.test.ts(x)
 ├── docs/architecture.md
 ├── scripts/              # check-ports.mjs (strict dev ports), stop.mjs (npm run stop)
 ├── workflows/            # workflow YAML files (Phase 1, D6)

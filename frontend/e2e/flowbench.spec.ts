@@ -403,11 +403,13 @@ test('10. data quality: scores per input and area, explained; a cell or issue sh
   await expect(inputs.getByRole('button')).toHaveText([/^revenue/, /^customers/])
   for (const area of ['Completeness', 'Uniqueness', 'Validity', 'Consistency'])
     await expect(quality.getByRole('region', { name: area })).toBeVisible()
-  // The demo's planted problems in the revenue input.
+  // The demo's planted problems in the revenue input (orders, lines and customers joined).
   const issues = quality.locator('.q-issues')
   await expect(issues).toContainText('Empty values')
   await expect(issues).toContainText('Negative numbers')
   await expect(issues).toContainText('Dates in the wrong order')
+  await expect(issues).toContainText('Percentages outside 0–100%')
+  await expect(issues).toContainText('signup_date, order_date') // orders before signup
   await scrollToTop(quality)
   await shot(page, '10-quality')
 
