@@ -122,6 +122,7 @@ Agreed with the project owner; change only after asking.
 | D37 | 2026-12-09 | **End-to-end tests:** `@playwright/test` in the installed Microsoft Edge (`channel: 'msedge'`, no browser download), `npm run e2e`, at 1366×657 (a 1366×768 screen minus browser bars), one test in dark mode. Own servers on ports 8099/5199 with small demo data and a copy of `workflows/` (Vite runs with `--bypass-lock` so it can run next to `npm run dev`). Screenshots in `frontend/e2e-results/` (gitignored). |
 | D38 | 2026-12-09 | **Settings panel always visible** at a fixed width (360 px); with nothing selected it says "Select a step to see its settings." so the canvas width never changes. Fit on open stays; the canvas re-fits on resize until the user pans, zooms or drags. Min zoom 0.2. Summarize rows read as one line: `[output name] = [function] of [column]` with captions. |
 | D39 | 2026-12-09 | **Strict dev ports:** web 5173, API 8000. `scripts/check-ports.mjs` fails with "Port N is in use … Run `npm run stop` first." **`npm run stop`** (`scripts/stop.mjs`) stops only Flowbench processes (command line contains the repo path) on 5173/5174/8000 and orphaned uvicorn reload workers. The backend worker exits when its parent dies (`exit_with_parent` in `app/main.py`). |
+| D44 | 2026-12-10 | **Demo mode** (owner's request): `npm run demo` (`scripts/demo.mjs`) builds the frontend and serves it from the backend on one port (8000; `--port N`), via `FLOWBENCH_STATIC_DIR` (`StaticFiles` mounted after the API; off unless set, so `npm run dev` is unchanged). It runs from its own folder **`data/demo-run/`** (demo DB generated if missing, example workflows copied from Git `HEAD`, uploads), never `workflows/` or `data/demo.duckdb`. **`npm run demo:reset`** moves that folder to `data/demo-backups/<date>_<time>/` and sets it up again. **`--lan`** binds 0.0.0.0, prints the LAN addresses and warns that there is no login; default 127.0.0.1. |
 
 ## Phase 1 plan (approved 2026-12-09)
 
@@ -203,7 +204,7 @@ lives **inside the existing dashboard** (replacing its data-quality panel), not 
 | D42 | *(approved 2026-12-10)* Quality leaves `/api/dashboard`; it comes from `POST /api/quality` and `POST /api/quality/rows`, shown in a quality section **inside the dashboard**. |
 | D43 | *(approved 2026-12-10, Q1)* **Unique tool**: `{tool: unique, input, keys, keep: first|last, order_by}`, ports `unique` (default, `U`) and `duplicates` (`D`); `ROW_NUMBER() OVER (PARTITION BY keys ORDER BY order_by)` in a subquery (no QUALIFY, for portability); without `order_by` ordered by all columns so results are stable. Palette group Prepare. |
 | N21 | **Quality section UI** (`QualitySection.tsx`, below the highlights, not dimmed by filter changes): an input switch, the overall score with a bar (status colour + icon + label, ticks at 70/90) and before/after the fix steps, four area cards with **How is this calculated?** (the D40 sentence, the area's own sum, its checks), a heat map and the issues by impact side by side, and the affected rows (first 200) under them. **Heat map** (ECharts heatmap + a hidden piecewise visualMap): a row per column (whole-row checks as "(whole row)"), a column per area; colour = worst severity on one **ordinal blue ramp** (light 250/500/650, dark 600/400/200 of the reference palette, validated with `--ordinal`), text = % of rows always ("<0,1%" for tiny shares, "–" not checked, "accepted"); every text colour ≥ 4.5:1 on its fill. Severity tags in the issue list use the same fills. Checks in `/api/quality` carry a `title`. |
-| N22 | **Quality actions** change the workflow in the browser (unsaved until Save; pure functions in `workflow.ts`). **Add fix step** inserts `<fixed step>_fix_<n>` = the suggested config + `input: <the dashboard input>` + `fixes: <the step the chain fixes>`, right after the input, and rewires **every** step that read that input (also joins, so the fix reaches other inputs built on it); a second fix chains after the first. Undo / **Remove** put the input back. **Accept as expected** asks a reason (required) and a name (remembered in `localStorage`), writes `quality.accept` on the step the chain fixes with today's date; the acceptances of a chain are those of that step and its fix steps together (backend `acceptances()`), so adding or removing fixes keeps them. **Copy for the data owner** copies title, explanation, advice and up to 5 example rows (`/api/quality/rows`, limit 5); if the clipboard refuses, the text is shown to copy by hand. **Review on canvas** opens the Workflow view with the step selected. Issue list items are named `title (columns)`. |
+| N22 | **Quality actions** change the workflow in the browser (unsaved until Save; pure functions in `workflow.ts`). **Add fix step** inserts `<fixed step>_fix_<n>` = the suggested config + `input: <the dashboard input>` + `fixes: <the step the chain fixes>`, right after the input, and rewires **every** step that read that input (also joins, so the fix reaches other inputs built on it); a second fix chains after the first. Undo / **Remove** put the input back. **Accept as expected** asks a reason (required) and a name (remembered in `localStorage`), writes `quality.accept` on the step the chain fixes with today's date; the acceptances of a chain are those of that step and its fix steps together (backend `acceptances()`), so adding or removing fixes keeps them. **Copy for the data owner** copies title, explanation, advice and up to 5 example rows (`/api/quality/rows`, limit 5); if the clipboard refuses, the text is shown to copy by hand. **Review on canvas** opens the Workflow view with the step selected. Issue list items are named `title (columns)`. While new scores load after an action, the section stays on the same input (matched through its fix chain, `pickInput`) and its buttons are disabled. |
 
 ## Notes and gotchas
 
@@ -247,8 +248,8 @@ lives **inside the existing dashboard** (replacing its data-quality panel), not 
 
 ## Scope
 
-- Current phase: **Phase 2b (data quality)**, on branch `phase-2b-data-quality` (made from
-  `phase-2-dashboard`, which is not merged yet). Phase 1 is merged into `main`.
+- Phases 1, 2 and 2b are merged into `main` (2 and 2b on 2026-12-10, at the owner's request for
+  a demo). Demo preparation (D44) on branch `demo-prep`.
 - Do **not** start Phase 3 (Databricks, Entra ID) or anything later until explicitly told.
 
 ## Folder layout
@@ -290,9 +291,11 @@ flowbench/
 │                         # quality.ts (labels, heat-map options, copy text), useQuality.ts;
 │                         # tests as *.test.ts(x)
 ├── docs/architecture.md
-├── scripts/              # check-ports.mjs (strict dev ports), stop.mjs (npm run stop)
+├── scripts/              # check-ports.mjs (strict dev ports), stop.mjs (npm run stop),
+│                         # demo.mjs (npm run demo / demo:reset)
 ├── workflows/            # workflow YAML files (Phase 1, D6)
-└── data/                 # generated local data, e.g. the DuckDB file (gitignored)
+└── data/                 # generated local data, e.g. the DuckDB file (gitignored);
+                          # demo-run/ and demo-backups/ for npm run demo
 ```
 
 The backend layout for Phase 1 (`app/engine/`, `app/targets/`, `app/api/`) is proposed in the
@@ -309,6 +312,7 @@ Run from the repo root. Requires Node 24+ and uv; nothing is installed globally.
 | Run both (API :8000, web :5173) | `npm run dev` |
 | Run one side | `npm run dev:api` / `npm run dev:web` |
 | Stop leftover dev servers | `npm run stop` |
+| Demo on one port (http://localhost:8000) | `npm run demo` (`-- --lan`, `-- --port N`); fresh start: `npm run demo:reset` |
 | End-to-end tests (Edge) | `npm run e2e` |
 | Test both | `npm test` (`npm run test:api` / `npm run test:web`) |
 | Lint both | `npm run lint` (`npm run lint:api` / `npm run lint:web`) |

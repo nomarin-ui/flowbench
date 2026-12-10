@@ -50,6 +50,33 @@ The ports are fixed. If 5173 or 8000 is already taken, `npm run dev` stops with 
 instead of picking another port. `npm run stop` stops leftover Flowbench servers (see
 [Troubleshooting](#troubleshooting)).
 
+## Demo mode
+
+For showing Flowbench to someone: one server, no hot reload, and a sandbox of its own.
+
+```sh
+npm run demo          # then open http://localhost:8000
+npm run demo:reset    # start the next demo fresh (stop the demo first)
+```
+
+- `npm run demo` builds the frontend (`frontend/dist`) and serves it together with the API from
+  the backend on one port, 8000. Press Ctrl+C to stop it. Port 8000 must be free: stop
+  `npm run dev` first (or use `npm run demo -- --port 8010`).
+- It runs from its own folder, `data/demo-run/`: the demo database, uploaded CSVs and the
+  workflows. The first time, it generates the demo data there (about 5 seconds) and copies the
+  example workflows from Git. Your own `workflows/` and `data/demo.duckdb` are never read or
+  changed. Saving during the demo writes to `data/demo-run/workflows/`.
+- `npm run demo:reset` moves `data/demo-run/` to `data/demo-backups/<date>_<time>/` (nothing is
+  deleted) and sets it up again from scratch. Delete old backups by hand when you no longer
+  need them.
+- `npm run demo -- --lan` also makes the demo reachable from other computers on the same network
+  and prints the address(es) to give them. **There is no login**: anyone on that network can
+  open it, upload files and save workflows. Use it only on a trusted office network and stop
+  the demo afterwards. Windows may ask to let Python through the firewall: allow it for private
+  networks only. Without `--lan` the demo only listens on this computer.
+
+A 10-minute demo, with what to click and say, is in [docs/demo-script.md](docs/demo-script.md).
+
 ## Using the canvas
 
 - **Add a step:** drag a tool from the left onto the canvas (or click it).
