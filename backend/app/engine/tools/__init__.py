@@ -12,6 +12,7 @@ from app.engine.tools import (
     sort_tool,
     summarize_tool,
     union_tool,
+    unique_tool,
 )
 
 TOOLS: dict[str, ModuleType] = {
@@ -23,5 +24,6 @@ TOOLS: dict[str, ModuleType] = {
     "union": union_tool,
     "summarize": summarize_tool,
     "sort": sort_tool,
+    "unique": unique_tool,
     "dashboard": dashboard_tool,
 }

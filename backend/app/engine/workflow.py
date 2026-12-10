@@ -44,6 +44,7 @@ TOOL_PORTS: dict[str, tuple[str, ...]] = {
     "union": ("out",),
     "summarize": ("out",),
     "sort": ("out",),
+    "unique": ("unique", "duplicates"),
     "dashboard": (),  # an end point: nothing reads from a dashboard
 }
 CAST_TYPES = ("string", "integer", "decimal", "double", "boolean", "date", "timestamp")
@@ -234,6 +235,14 @@ class SortStep(_ToolStep):
     by: dict[str, Literal["asc", "desc"]] = Field(min_length=1)
 
 
+class UniqueStep(_ToolStep):
+    tool: Literal["unique"]
+    input: Ref
+    keys: list[ColumnName] = Field(min_length=1)  # one row per combination of these
+    keep: Literal["first", "last"] = "first"
+    order_by: dict[str, Literal["asc", "desc"]] = Field(default_factory=dict)  # default: all
+
+
 class _Measure(_Step):
     """A widget's measure: ``{function: column}``, e.g. ``{sum: revenue}`` (as in Summarize)."""
 
@@ -298,7 +307,7 @@ class DashboardStep(_ToolStep):
 
 Step = Annotated[
     InputStep | SelectStep | FilterStep | FormulaStep | JoinStep | UnionStep | SummarizeStep
-    | SortStep | DashboardStep,
+    | SortStep | UniqueStep | DashboardStep,
     Field(discriminator="tool"),
 ]  # fmt: skip
 _STEP_ADAPTER: TypeAdapter[Step] = TypeAdapter(Step)

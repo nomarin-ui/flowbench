@@ -2,7 +2,16 @@
 // functions that edit it. The canvas is drawn from this; every edit goes through here.
 
 export type ToolName =
-  'input' | 'select' | 'filter' | 'formula' | 'join' | 'union' | 'summarize' | 'sort' | 'dashboard'
+  | 'input'
+  | 'select'
+  | 'filter'
+  | 'formula'
+  | 'join'
+  | 'union'
+  | 'summarize'
+  | 'sort'
+  | 'unique'
+  | 'dashboard'
 
 export interface StepConfig {
   tool: string
@@ -70,6 +79,14 @@ export const TOOLS: Record<ToolName, ToolInfo> = {
     slots: ['input'],
     ports: ['out'],
   },
+  unique: {
+    label: 'Unique',
+    group: 'Prepare',
+    glyph: '①',
+    description: 'Keep one row per key; the repeats go to a second output',
+    slots: ['input'],
+    ports: ['unique', 'duplicates'],
+  },
   join: {
     label: 'Join',
     group: 'Combine',
@@ -111,6 +128,8 @@ export const PORT_LABELS: Record<string, string> = {
   inner: '=',
   left_unmatched: 'L',
   right_unmatched: 'R',
+  unique: 'U',
+  duplicates: 'D',
 }
 
 export function toolInfo(tool: string): ToolInfo | undefined {

@@ -57,6 +57,7 @@ step's default port (listed first below).
 | `union` | `mode`: `by_name` (default) or `by_position` | `inputs` (list, 2 or more) | `out` |
 | `summarize` | `group_by` (list), `measures` (map output name → `{function: column}`) | `input` | `out` |
 | `sort` | `by` (ordered map column → `asc` / `desc`) | `input` | `out` |
+| `unique` | `keys` (list), `keep`: `first` (default) or `last`, `order_by` (ordered map column → `asc` / `desc`, optional) | `input` | `unique`, `duplicates` |
 | `dashboard` | `title`, `date`, `filters`, `kpis`, `charts`, `table` (all optional, see below) | `inputs` (list, 1 or more) | none |
 
 ### Rules per tool
@@ -87,6 +88,12 @@ step's default port (listed first below).
 - **dashboard**: an end point; no step can read from it and it is not part of a run. Its
   numbers are aggregates calculated where the data lives, for the current dashboard filters.
   See [Dashboard](#dashboard) below.
+- **unique**: one row per combination of `keys` (empty values count as a value) goes to
+  `unique`, the other rows to `duplicates`, so no row is lost. `keep: first` keeps the first
+  row in the `order_by` order, `last` the last one. Without `order_by`, rows are ordered by all
+  their columns, so the result is the same on every run. Example:
+  `{tool: unique, input: customers, keys: [email], order_by: {customer_id: asc}}` keeps the
+  customer with the lowest id per e-mail.
 - **sort**: NULLs sort last. The order applies to this step's output; later steps do not
   guarantee they keep it.
 

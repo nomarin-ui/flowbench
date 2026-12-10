@@ -289,3 +289,59 @@ def test_format_doc_example_runs_on_demo_data(tmp_path: Path) -> None:
     assert set(regions) == {"North", "South", "East", "West", "Central", None}
     revenues = [row[1] for row in result.rows]
     assert revenues == sorted(revenues, reverse=True)
+
+
+# ---------------------------------------------------------------- unique
+
+
+def ids(rows: list[dict[str, Any]]) -> list[int]:
+    return sorted(r["id"] for r in rows)
+
+
+@pytest.mark.parametrize(
+    ("config", "unique", "duplicates"),
+    [
+        # One row per region; empty is a region too. Default order: all columns, so Ann (1).
+        ({"keys": ["region"]}, [1, 2, 3, 5], [4]),
+        ({"keys": ["region"], "keep": "last"}, [2, 3, 4, 5], [1]),
+        ({"keys": ["region"], "order_by": {"age": "desc"}}, [1, 2, 3, 5], [4]),
+        ({"keys": ["region"], "order_by": {"age": "asc"}}, [2, 3, 4, 5], [1]),
+        ({"keys": ["REGION", "name"]}, [1, 2, 3, 4, 5], []),  # names match ignoring case
+    ],
+)
+def test_unique_keeps_one_row_per_key(
+    target: DuckDBTarget, config: dict, unique: list[int], duplicates: list[int]
+) -> None:
+    steps = {"u": {"tool": "unique", "input": "p", **config}}
+    assert ids(run(target, steps, "u")) == unique
+    assert ids(run(target, steps, "u.duplicates")) == duplicates
+    plan = make_plan(target, steps)
+    assert names_of(plan, "u", "unique") == names_of(plan, "u", "duplicates") == names_of(plan, "p")
+
+
+@pytest.mark.parametrize(
+    ("config", "message", "field"),
+    [
+        ({"keys": ["nope"]}, "unknown column 'nope'", "keys.0"),
+        ({"keys": ["region", "Region"]}, "column 'region' is listed twice", "keys"),
+        ({"keys": ["region"], "order_by": {"nope": "asc"}}, "unknown column 'nope'",
+         "order_by.nope"),
+    ],
+)  # fmt: skip
+def test_unique_errors(target: DuckDBTarget, config: dict, message: str, field: str) -> None:
+    plan = make_plan(target, {"u": {"tool": "unique", "input": "p", **config}})
+    got, got_field = issue_of(plan, "u")
+    assert message in got and got_field == field
+
+
+def test_unique_needs_keys() -> None:
+    from app.engine.workflow import parse_step
+
+    _, issues = parse_step("u", {"tool": "unique", "input": "p", "keys": []})
+    assert issues and issues[0].field == "keys"
+
+
+def test_unique_sql_works_on_databricks_too(target: DuckDBTarget) -> None:
+    plan = make_plan(target, {"u": {"tool": "unique", "input": "p", "keys": ["region"]}})
+    sql = compile_query(plan, "u", "databricks")
+    assert "ROW_NUMBER() OVER" in sql and "PARTITION BY `region`" in sql

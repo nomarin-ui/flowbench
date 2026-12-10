@@ -474,14 +474,43 @@ function FormulaForm({ config, issues, columns, onChange }: FormProps) {
 // ------------------------------------------------------------------ sort
 
 function SortForm({ config, issues, columns, onChange }: FormProps) {
-  const cols = columns('input')
-  const by = textMap(config.by)
+  return (
+    <OrderSection
+      config={config}
+      issues={issues}
+      columns={columns('input')}
+      field="by"
+      title="Order by"
+      onChange={onChange}
+    />
+  )
+}
+
+/** Columns with a direction, in order (Sort's `by`, Unique's `order_by`). */
+function OrderSection({
+  config,
+  issues,
+  columns: cols,
+  field,
+  title,
+  hint,
+  onChange,
+}: {
+  config: StepConfig
+  issues: IssueOut[]
+  columns: ColumnOut[] | null
+  field: string
+  title: string
+  hint?: string
+  onChange: (config: StepConfig) => void
+}) {
+  const by = textMap(config[field])
   const names = Object.keys(by)
-  const { own, rest } = entryIssues(issues, 'by', names)
-  const update = (next: Record<string, string>) => onChange(setField(config, 'by', next))
+  const { own, rest } = entryIssues(issues, field, names)
+  const update = (next: Record<string, string>) => onChange(setField(config, field, next))
   const free = (cols ?? []).find((c) => !names.some((n) => sameName(n, c.name)))
   return (
-    <Section title="Order by" issues={rest} hint={cols ? undefined : NOT_CONNECTED}>
+    <Section title={title} issues={rest} hint={cols ? hint : NOT_CONNECTED}>
       {names.map((name, i) => (
         <div key={i} className="config-row">
           <ColumnPicker
@@ -519,6 +548,73 @@ function SortForm({ config, issues, columns, onChange }: FormProps) {
         + Add sort column
       </button>
     </Section>
+  )
+}
+
+// ------------------------------------------------------------------ unique
+
+function UniqueForm({ config, issues, columns, onChange }: FormProps) {
+  const cols = columns('input')
+  const keys = textList(config.keys)
+  const setKeys = (next: string[]) => onChange(setField(config, 'keys', next))
+  const free = (cols ?? []).find((c) => !keys.some((k) => sameName(k, c.name)))
+  const keep = config.keep === 'last' ? 'last' : 'first'
+  return (
+    <>
+      <Section
+        title="One row per"
+        issues={issuesFor(issues, 'keys')}
+        hint={cols ? 'Rows with the same values in these columns count as repeats.' : NOT_CONNECTED}
+      >
+        {keys.map((key, i) => (
+          <div key={i} className="config-row">
+            <ColumnPicker
+              value={key}
+              columns={cols}
+              label={`Key column ${i + 1}`}
+              exclude={keys}
+              onChange={(name) => setKeys(keys.map((k, n) => (n === i ? name : k)))}
+            />
+            <RowButtons
+              index={i}
+              count={keys.length}
+              label={key}
+              onRemove={() => setKeys(keys.filter((_, n) => n !== i))}
+            />
+          </div>
+        ))}
+        <button
+          type="button"
+          disabled={Boolean(cols) && !free}
+          onClick={() => setKeys([...keys, free?.name ?? ''])}
+        >
+          + Add key column
+        </button>
+      </Section>
+      <Section title="Keep" issues={issuesFor(issues, 'keep')}>
+        <div className="config-row">
+          <select
+            aria-label="Which row to keep"
+            value={keep}
+            onChange={(e) =>
+              onChange(setField(config, 'keep', e.target.value === 'last' ? 'last' : ''))
+            }
+          >
+            <option value="first">the first row</option>
+            <option value="last">the last row</option>
+          </select>
+        </div>
+      </Section>
+      <OrderSection
+        config={config}
+        issues={issues}
+        columns={cols}
+        field="order_by"
+        title="In the order of"
+        hint="Without columns here, rows are ordered by all their columns."
+        onChange={onChange}
+      />
+    </>
   )
 }
 
@@ -1170,6 +1266,8 @@ export function ToolForm(props: FormProps) {
       return <FormulaForm {...props} />
     case 'sort':
       return <SortForm {...props} />
+    case 'unique':
+      return <UniqueForm {...props} />
     case 'join':
       return <JoinForm {...props} />
     case 'union':

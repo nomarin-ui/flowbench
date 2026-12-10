@@ -309,34 +309,36 @@ def test_profile_query_uses_approximate_quantiles_and_works_on_databricks(
 
 
 def apply_fixes(steps: dict[str, Any], step: str, report: QualityReport) -> tuple[dict, str]:
-    """Chain every Filter/Formula fix after ``step``; returns the steps and the last one."""
+    """Chain every fix step after ``step``; returns the steps and the last one."""
     steps = dict(steps)
     last = step
     for i, found_issue in enumerate(report.issues):
-        if found_issue.fix and found_issue.fix["tool"] in ("filter", "formula"):
+        if found_issue.fix:
             name = f"fix_{i}"
-            steps[name] = {**found_issue.fix, "input": last}
+            steps[name] = {**found_issue.fix, "input": last, "fixes": step}
             last = name
     return steps, last
 
 
-@pytest.mark.parametrize("table", ["people", "orders"])
+@pytest.mark.parametrize("table", ["people", "orders", "log"])
 def test_workflow_fixes_run_and_remove_their_issue(
     target: DuckDBTarget, three: dict[str, QualityReport], table: str
 ) -> None:
-    steps, last = apply_fixes(inputs("people", "orders"), table, three[table])
-    others = ["people", "orders"]
+    steps, last = apply_fixes(inputs("people", "orders", "log"), table, three[table])
+    others = ["people", "orders", "log"]
     others[others.index(table)] = last
     after = {r.step: r for r in reports(target, steps, others)}[last]
-    fixed = {i.id for i in three[table].issues if i.fix and i.fix["tool"] != "unique"}
+    fixed = {i.id for i in three[table].issues if i.fix}
     assert fixed and not fixed & set(found(after))
     # Every dimension whose issues were all fixed is now 100; the overall score never drops
-    # (it can stay the same: people still have the repeated emails, which need a Unique step).
+    # (orders keep the problems that can only be fixed at the source).
     before = {d.name: d for d in three[table].dimensions}
     for dimension in after.dimensions:
         if before[dimension.name].issues and set(before[dimension.name].issues) <= fixed:
             assert dimension.score in (100, None), dimension.name  # None: nothing left to check
     assert after.score >= three[table].score
+    if table == "people":  # every people issue has a fix step
+        assert after.issues == [] and after.score == 100
 
 
 def test_fixes_that_need_other_tools_or_the_source(three: dict[str, QualityReport]) -> None:

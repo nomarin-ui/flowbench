@@ -164,3 +164,25 @@ test('the settings form shows what Auto picks and can suggest a first dashboard'
     format: 'currency',
   })
 })
+
+test('the Unique form sets keys, which row to keep and the order', () => {
+  const onChange = vi.fn()
+  const columns = [
+    { name: 'customer_id', type: 'integer' },
+    { name: 'email', type: 'string' },
+  ]
+  const { rerender } = render(
+    <ToolForm config={{ tool: 'unique', input: 'c' }} issues={[]} columns={() => columns}
+      onChange={onChange} />,
+  ) // prettier-ignore
+  fireEvent.click(screen.getByRole('button', { name: '+ Add key column' }))
+  const withKey = onChange.mock.lastCall?.[0]
+  expect(withKey.keys).toEqual(['customer_id'])
+  rerender(<ToolForm config={withKey} issues={[]} columns={() => columns} onChange={onChange} />)
+  fireEvent.change(screen.getByLabelText('Key column 1'), { target: { value: 'email' } })
+  expect(onChange.mock.lastCall?.[0].keys).toEqual(['email'])
+  fireEvent.change(screen.getByLabelText('Which row to keep'), { target: { value: 'last' } })
+  expect(onChange.mock.lastCall?.[0].keep).toBe('last')
+  fireEvent.click(screen.getByRole('button', { name: '+ Add sort column' }))
+  expect(onChange.mock.lastCall?.[0].order_by).toEqual({ customer_id: 'asc' })
+})
