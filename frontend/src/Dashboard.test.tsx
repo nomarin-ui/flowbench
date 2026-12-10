@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import type { DashboardOut, DataQualityOut, QualityReportOut } from './api.ts'
@@ -383,6 +384,68 @@ test('Add fix step inserts the suggested step after the input; Review and Undo',
   // Undo works on the workflow shown (here still the original): the fix step is not in it.
   expect((onChange.mock.lastCall![0] as Workflow).steps).toEqual(WORKFLOW.steps)
 }) // prettier-ignore
+
+test('after a fix the section stays on that input, actions wait for the new scores; Undo', async () => {
+  // Two inputs; the quality answers are released one by one by the test.
+  const workflow: Workflow = {
+    ...WORKFLOW,
+    steps: { ...WORKFLOW.steps, orders: { tool: 'input', table: 'demo.sales.orders' },
+      board: { ...WORKFLOW.steps.board, inputs: ['orders', 'sales'] } },
+  } // prettier-ignore
+  const entry = (input: string, fixes: string[] = []) => ({
+    input,
+    after: report({ step: input }),
+    before: fixes.length ? report() : null,
+    fixes,
+  })
+  const answers = [
+    [entry('orders'), entry('sales')],
+    [entry('orders'), entry('sales_fix_1', ['sales_fix_1'])],
+  ]
+  const pending: (() => void)[] = []
+  const fetchMock = vi.fn((url: string) => {
+    if (url !== '/api/quality') return Promise.resolve(ok(answer())())
+    const inputs = answers.shift()!
+    return new Promise<Response>((done) => pending.push(() => done(ok({ ...quality(), inputs })())))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const release = () => act(async () => pending.shift()!())
+  function Editable() {
+    const [current, setCurrent] = useState(workflow)
+    return (
+      <Dashboard workflow={current} step="board" dashboards={['board']} onStep={() => {}}
+        onChange={setCurrent} />
+    ) // prettier-ignore
+  }
+  render(<Editable />)
+  const pressed = () =>
+    within(within(section()).getByRole('group', { name: 'Input to check' }))
+      .getAllByRole('button')
+      .filter((b) => b.getAttribute('aria-pressed') === 'true')
+      .map((b) => b.textContent)
+  const fixButton = () =>
+    within(within(section()).getByRole('listitem', { name: 'Empty values (region)' })).getByRole(
+      'button',
+      { name: 'Add fix step' },
+    ) as HTMLButtonElement
+
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  await release()
+  fireEvent.click(within(section()).getByRole('button', { name: /^sales/ }))
+  fireEvent.click(fixButton())
+  // The new scores are still loading: still sales (not the first input), actions locked.
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  expect(pressed()).toEqual([expect.stringMatching(/^sales/)])
+  expect(fixButton().matches(':disabled')).toBe(true) // by the fieldset
+  await release()
+  expect(pressed()).toEqual([expect.stringMatching(/^sales_fix_1/)])
+
+  // Undo: the answer without the fix is still cached, so straight back to sales.
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(pressed()).toEqual([expect.stringMatching(/^sales/)])
+  expect(fixButton().matches(':disabled')).toBe(false)
+  expect(callsTo(fetchMock as never, '/api/quality')).toHaveLength(2)
+})
 
 test('Accept as expected asks why, remembers the name, and writes quality.accept', async () => {
   localStorage.setItem('flowbench.quality.by', 'Ann')

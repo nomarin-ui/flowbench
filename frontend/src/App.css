@@ -1109,6 +1109,11 @@ button.link {
   font-weight: 600;
 }
 
+.q-lock {
+  /* disables the actions while new scores load; no box of its own */
+  display: contents;
+}
+
 .q-top {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) 3fr;

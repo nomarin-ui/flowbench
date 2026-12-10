@@ -33,6 +33,7 @@ import {
   DIMENSION_NAMES,
   DIMENSION_QUESTIONS,
   formatScore,
+  pickInput,
   SEVERITY_NAMES,
   shareText,
   sortedIssues,
@@ -76,6 +77,8 @@ interface Notice {
   step: string | null
   undo: ((workflow: Workflow) => Workflow) | null
   input: string
+  /** The input to show again after Undo. */
+  back: string
 }
 
 export interface IssueActions {
@@ -97,7 +100,7 @@ export function QualitySection({
   const [chosen, setChosen] = useState<string | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
-  const current = data?.inputs.find((i) => i.input === chosen) ?? data?.inputs[0] ?? null
+  const current = data ? pickInput(data.inputs, chosen, (ref) => fixedStep(workflow, ref)) : null
   const shown = selection && current && selection.request.input === current.input ? selection : null
   // The steps of this input's chain: the step its fixes fix, the fix steps, the input itself.
   const root = current ? fixedStep(workflow, current.input) : null
@@ -134,6 +137,7 @@ export function QualitySection({
         step: added.name,
         undo: (w) => removeFixStep(w, added.name),
         input: added.name,
+        back: current.input,
       })
     }
     actions.accept = (issue, reason, by) => {
@@ -143,6 +147,7 @@ export function QualitySection({
         step: null,
         undo: (w) => removeAcceptance(w, [root], issue.id),
         input: current.input,
+        back: current.input,
       })
     }
     actions.unaccept = (issue) => {
@@ -151,6 +156,7 @@ export function QualitySection({
         step: null,
         undo: null,
         input: current.input,
+        back: current.input,
       })
     }
   }
@@ -201,7 +207,7 @@ export function QualitySection({
                     const undo = notice.undo as (w: Workflow) => Workflow
                     onChange?.(undo(workflow))
                     setNotice(null)
-                    setChosen(null)
+                    setChosen(notice.back)
                   }}
                 >
                   Undo
@@ -217,77 +223,83 @@ export function QualitySection({
               </button>
             </div>
           )}
-          <div className="q-top">
-            <ScorePanel
-              input={current}
-              locale={locale}
-              onReview={onReview}
+          {/* Disabled while a new report loads: actions would apply to the last one. */}
+          <fieldset className="q-lock" disabled={stale}>
+            <div className="q-top">
+              <ScorePanel
+                input={current}
+                locale={locale}
+                onReview={onReview}
+                onRemove={
+                  edit
+                    ? (fix) => {
+                        const config = workflow.steps[fix]
+                        const back =
+                          typeof config?.input === 'string' ? config.input : current.input
+                        edit(removeFixStep(workflow, fix), {
+                          text: `Removed the fix step ${fix}.`,
+                          step: null,
+                          undo: null,
+                          input: current.input === fix ? back : current.input,
+                          back: current.input,
+                        })
+                      }
+                    : undefined
+                }
+              />
+              <div className="q-dims">
+                {current.after.dimensions.map((d) => (
+                  <DimensionCard
+                    key={d.name}
+                    dimension={d}
+                    report={current.after}
+                    quality={data}
+                    locale={locale}
+                  />
+                ))}
+              </div>
+            </div>
+            <Unused
+              accepts={current.after.unused_accepted}
+              step={root ?? current.after.step}
               onRemove={
                 edit
-                  ? (fix) => {
-                      const config = workflow.steps[fix]
-                      const back = typeof config?.input === 'string' ? config.input : current.input
-                      edit(removeFixStep(workflow, fix), {
-                        text: `Removed the fix step ${fix}.`,
+                  ? (issue) =>
+                      edit(removeAcceptance(workflow, chain, issue), {
+                        text: `Removed the unused acceptance ${issue}.`,
                         step: null,
                         undo: null,
-                        input: current.input === fix ? back : current.input,
+                        input: current.input,
+                        back: current.input,
                       })
-                    }
                   : undefined
               }
             />
-            <div className="q-dims">
-              {current.after.dimensions.map((d) => (
-                <DimensionCard
-                  key={d.name}
-                  dimension={d}
-                  report={current.after}
-                  quality={data}
-                  locale={locale}
-                />
-              ))}
-            </div>
-          </div>
-          <Unused
-            accepts={current.after.unused_accepted}
-            step={root ?? current.after.step}
-            onRemove={
-              edit
-                ? (issue) =>
-                    edit(removeAcceptance(workflow, chain, issue), {
-                      text: `Removed the unused acceptance ${issue}.`,
-                      step: null,
-                      undo: null,
-                      input: current.input,
-                    })
-                : undefined
-            }
-          />
-          <div className="q-main">
-            <div className="q-heat">
-              <h3>Problems per column</h3>
-              <Legend />
-              <div className="q-heat-scroll">
-                <Heatmap
-                  report={current.after}
-                  locale={locale}
-                  dark={dark}
-                  selected={shown?.cell ?? null}
-                  onPick={(cell) => {
-                    const picked = cellSelection(current, cell)
-                    if (picked) setSelection(picked)
-                  }}
-                />
+            <div className="q-main">
+              <div className="q-heat">
+                <h3>Problems per column</h3>
+                <Legend />
+                <div className="q-heat-scroll">
+                  <Heatmap
+                    report={current.after}
+                    locale={locale}
+                    dark={dark}
+                    selected={shown?.cell ?? null}
+                    onPick={(cell) => {
+                      const picked = cellSelection(current, cell)
+                      if (picked) setSelection(picked)
+                    }}
+                  />
+                </div>
               </div>
+              <IssueList
+                report={current.after}
+                locale={locale}
+                actions={actions}
+                onShow={(issue) => setSelection(issueSelection(current, issue))}
+              />
             </div>
-            <IssueList
-              report={current.after}
-              locale={locale}
-              actions={actions}
-              onShow={(issue) => setSelection(issueSelection(current, issue))}
-            />
-          </div>
+          </fieldset>
           {shown && (
             <AffectedRows
               selection={shown}

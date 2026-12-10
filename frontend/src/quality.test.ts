@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import type { QualityCellOut, QualityIssueOut, QualityReportOut } from './api.ts'
+import type { InputQualityOut, QualityCellOut, QualityIssueOut, QualityReportOut } from './api.ts'
 import {
   cellIssues,
   cellText,
@@ -8,6 +8,7 @@ import {
   HEAT,
   heatColumns,
   heatmapOption,
+  pickInput,
   shareText,
   sortedIssues,
 } from './quality.ts'
@@ -129,4 +130,31 @@ test('tooltips escape column names', () => {
   const option = heatmapOption(report([cell({ column: '<b>x</b>' })]), 'nl-NL', false)
   const tooltip = option.tooltip as { formatter: (p: { dataIndex: number }) => string }
   expect(tooltip.formatter({ dataIndex: 0 })).toContain('&lt;b&gt;x&lt;/b&gt;')
+})
+
+test('pickInput keeps the chosen input while the report after a fix (or undo) still loads', () => {
+  const input = (name: string, root: string | null = null, fixes: string[] = []) =>
+    ({
+      input: name,
+      after: report([]),
+      before: root ? { ...report([]), step: root } : null,
+      fixes,
+    }) as InputQualityOut
+  // The workflow after the edit: customers_fix_1 and _2 fix customers.
+  const rootOf = (ref: string) => (ref.startsWith('customers_fix') ? 'customers' : ref)
+
+  const old = [input('revenue'), input('customers')]
+  expect(pickInput(old, null, rootOf)?.input).toBe('revenue')
+  expect(pickInput(old, 'customers', rootOf)?.input).toBe('customers')
+  // Just added customers_fix_1; the last report doesn't know it yet: stay on customers.
+  expect(pickInput(old, 'customers_fix_1', rootOf)?.input).toBe('customers')
+  // Undo or Remove: back to customers while the report still shows the fix chain.
+  const fixed = [
+    input('revenue'),
+    input('customers_fix_2', 'customers', ['customers_fix_1', 'customers_fix_2']),
+  ]
+  expect(pickInput(fixed, 'customers', rootOf)?.input).toBe('customers_fix_2')
+  expect(pickInput(fixed, 'customers_fix_1', rootOf)?.input).toBe('customers_fix_2')
+  expect(pickInput(fixed, 'gone', rootOf)?.input).toBe('revenue')
+  expect(pickInput([], 'customers', rootOf)).toBeNull()
 })
