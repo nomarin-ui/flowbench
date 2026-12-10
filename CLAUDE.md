@@ -143,6 +143,49 @@ Out of scope: Output, Sample, Unique, Data Cleansing and other later tools; Exce
 Alteryx-style syntax; one-sentence step descriptions (only row counts for now); run history
 and caching; undo; anything Databricks.
 
+## Phase 2 plan (dashboard)
+
+Owner chose option A for all five questions (2026-12-09): **ECharts** (`echarts`, used
+directly), a **`dashboard` step** in the workflow file, numbers calculated in the database via
+**`POST /api/dashboard`**, KPI change for a **chosen date column and period**, and a
+**Workflow | Dashboard switch** in the top bar (state in the URL hash). Built overnight on
+branch `phase-2-dashboard` without the owner, one commit per step:
+
+1. Dashboard step in the workflow format (model, checks, YAML writer, docs)
+2. Backend dashboard data: KPIs (with change vs previous period), charts, detail table, filters
+3. Highlights and data-quality panel (backend, rule-based)
+4. Frontend: Dashboard tool, its settings, the Dashboard screen with ECharts
+5. Global filters, click-to-filter, URL hash
+6. Demo dashboard workflow, end-to-end test, README, `docs/overnight-report.md`
+
+Out of scope: share links, PDF export, scheduled refresh, alerts, dragging/resizing tiles,
+Databricks, AI-written highlights.
+
+### Decided overnight, pending review
+
+The owner was asleep; each item below is the recommended option, implemented, and can be
+overruled. The alternatives are listed in `docs/overnight-report.md`.
+
+| # | Decision |
+| --- | --- |
+| N1 | **Dashboard config shape:** `inputs` (list), optional `title`, `date: {column, period}` (month/quarter/year), `filters` (columns), `kpis` and `charts` as lists of widgets with `measure: {function: column}` (same functions as Summarize), optional `label` and `source` (one of the inputs; default the first), chart `type` auto/bar/line, optional `table: {source, columns}`. |
+| N2 | The writer puts a **dashboard step in block style, one line per field and per widget** (other steps stay one line each), so Git diffs stay readable. |
+| N3 | A dashboard has **no output ports**; referencing it from another step is an error; `/api/run` with `steps: [board]` is a 422 "is a dashboard". |
+| N4 | **`POST /api/dashboard`** `{workflow, step, filters: {column: [values]}, date_from, date_to, overview}` → period, KPIs, chart points, detail table, and (with `overview`) filter lists and the date range. Dashboard problems are 422 `{detail: {issues}}`, failed queries 500. One query per tile group / chart, built on the input's CTE chain (`app/engine/dashboard.py`). |
+| N5 | **Latest complete period:** the period containing the "as of" day (end of the date filter, else the latest date in the data) if that day is the period's last day, otherwise the period before. A KPI tile shows the **total for the filtered rows** as its main number, plus that period's value and the change vs the period before. |
+| N6 | **Charts:** over a date column values are grouped per `date.period` (month if no date is set) and rows with an empty date are left out; bars show the **20 largest** values (empty is a category of its own); a filter or date range applies to every input that has that column. |
+| N7 | **Highlight rules** (`app/engine/insights.py`, for the current filters): per bar chart with ≥ 3 named categories the highest and (if all categories are shown) the lowest value, with the share of the total for sums/counts of non-negative values; per bar chart the **biggest mover** (≥ 10 % change, latest complete period vs the one before; a tie goes to the category listed first); per chart over dates (≥ 6 points) up to 2 **stand-out periods**: robust z-score > 3.5 **and** ≥ 25 % away from the median. Plain English sentences, numbers in the dashboard's locale and formats (N9). |
+| N8 | **Data-quality rules** (per input, not filtered, only with `overview`): empty values; empty texts `''`; exact duplicate rows; **repeated values in an almost-unique column** (text/integer, ≥ 20 values, ≥ 90 % distinct); **negative numbers** where ≥ 95 % are ≥ 0; **far-out numbers** beyond Q1 − 3·IQR / Q3 + 3·IQR, reported only if ≤ 1 % of the values; dates in the future or before 1900; texts starting/ending with a space. Id columns (`id`, `*_id`) skip the number rules. |
+| N9 | **Number formats:** each KPI/chart has `format: number \| currency \| percent` (default number; percent means the value is a fraction, 0.061 → 6,1%); the dashboard has one `locale` (`nl-NL` default, also `en-GB`, `en-US`, `de-DE`); currency is always **EUR**. Formatting is **written by hand** in `app/engine/numbers.py` and `src/numbers.ts` (not `Intl`), so highlight sentences and tiles match exactly; both are tested against the shared `src/format-cases.json`. Short form: from 10.000 → `412k`, `1,2M`, `3,4B`; full value in the tile's tooltip. |
+| N10 | **Chart type:** `auto` picks **line over a date column, bars otherwise** (horizontal, sorted, largest first); never pie or stacked. The settings show what Auto picks ("Auto (line)"), and **Suggest tiles and charts** fills an empty dashboard from the input's columns (money-like numbers first, a date → line, up to 3 text columns → bars and filters). |
+| N11 | **Colours:** one series colour per chart (`#257de0` light / `#338ced` dark, validated for contrast and colour-blindness against the card surfaces), values written next to bars, selected bars marked with **✓** and the filter shown as a chip, so colour is never the only cue. The dashboard follows the system dark mode; the rest of the app stays light (D36). |
+| N12 | **Highlights** carry `rule` (shown as a tag: Top, Bottom, Mover, Stands out) and `why` (the rule and the numbers it compared, under "Why?"), and the sentence itself names the values. |
+| N13 | **Crossfilter:** a filter from clicking a chart applies to every tile and chart **except the chart on that same column**, which keeps showing all its bars (the chosen one marked ✓), so you can add or change values. |
+| N14 | **Tile states:** every KPI tile and chart shows its own *Loading…*, *No data for this filter*, or *Couldn't load: …* (the error of the request, or of that tile alone). The previous numbers stay visible, dimmed, while new ones load. |
+| N15 | **Parallel tile queries:** the execution target interface gets **`max_parallel`** (DuckDB: 4, each query has its own connection); `/api/dashboard` runs the KPI (one per input), chart, table, highlight and overview queries in a thread pool of that size. A failing KPI, chart or table query sets `error` on that tile only (HTTP 200); a failing period query still fails the request (500). With no rows for the filters, KPI values are empty (not 0). |
+| N16 | **Server cache** (in memory, per API process): the last **64** answers, kept at most **10 min**, keyed on the dashboard step and the steps feeding it (not the layout or unrelated steps), the filters, `overview` and the data files' modification times. Answers with a failed tile aren't kept. The browser keeps its own cache (50 answers) and waits **300 ms** after a filter change. |
+| N17 | **URL hash** `#workflow=<saved name>&view=dashboard&step=<board>`: a reload or shared link reopens the saved workflow (not unsaved edits) and the view. Only saved workflows get a name in the hash. |
+
 ## Notes and gotchas
 
 - **DuckDB 2.0:** relations (`con.sql(...)`) no longer have `fetchone()`/`fetchall()` caching;
@@ -185,7 +228,8 @@ and caching; undo; anything Databricks.
 
 ## Scope
 
-- Current phase: **Phase 1 (local core)**, on branch `phase-1-local-core`.
+- Current phase: **Phase 2 (dashboard)**, on branch `phase-2-dashboard`. Phase 1 is merged
+  into `main`.
 - Do **not** start Phase 3 (Databricks, Entra ID) or anything later until explicitly told.
 
 ## Folder layout
@@ -216,7 +260,11 @@ flowbench/
 │                         # ResultPanel.tsx (data area), GettingStarted.tsx, status.ts (can it run?), ConfigPanel.tsx + ToolForms.tsx (settings);
 │                         # DataGrid.tsx (preview grid, TanStack Table v9 + Virtual);
 │                         # api.ts (typed client), workflow.ts (edits), config.ts (form helpers),
-│                         # canvasGraph.ts, usePreviews.ts (D33 cache); tests as *.test.ts(x)
+│                         # canvasGraph.ts, usePreviews.ts (D33 cache);
+│                         # Dashboard.tsx (dashboard screen), Chart.tsx + chartOptions.ts (ECharts),
+│                         # dashboard.ts (suggestions, filters, URL hash), useDashboard.ts (fetch,
+│                         # 300 ms wait, cache), numbers.ts (+ format-cases.json, shared with the
+│                         # backend's numbers.py), useDarkMode.ts; tests as *.test.ts(x)
 ├── docs/architecture.md
 ├── scripts/              # check-ports.mjs (strict dev ports), stop.mjs (npm run stop)
 ├── workflows/            # workflow YAML files (Phase 1, D6)

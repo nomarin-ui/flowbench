@@ -135,7 +135,7 @@ def test_parse_step_builds_typed_models() -> None:
     ("config", "message"),
     [
         ({}, "'tool' is required"),
-        ({"tool": "dashboard", "inputs": ["a"]}, "unknown tool 'dashboard'"),
+        ({"tool": "cross_tab", "input": "a"}, "unknown tool 'cross_tab'"),
         ({"tool": "filter", "input": "a"}, "'where' is required"),
         ({"tool": "filter", "input": "a", "where": "x > 1", "colour": "red"},
          "unknown field 'colour'"),

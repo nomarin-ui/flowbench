@@ -1,11 +1,12 @@
 import './App.css'
 
 import { ReactFlowProvider } from '@xyflow/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
 import { api, ApiError, type PlanOut, type TableOut, type WorkflowSummary } from './api.ts'
 import { Canvas } from './Canvas.tsx'
 import { ConfigPanel } from './ConfigPanel.tsx'
+import { readHash, writeHash } from './dashboard.ts'
 import { GettingStarted } from './GettingStarted.tsx'
 import { Palette } from './Palette.tsx'
 import { ResultPanel } from './ResultPanel.tsx'
@@ -36,6 +37,9 @@ function hintDismissed(): boolean {
   }
 }
 
+// The dashboard (and ECharts) loads only when it is first opened.
+const Dashboard = lazy(() => import('./Dashboard.tsx').then((m) => ({ default: m.Dashboard })))
+
 function App() {
   const [workflow, setWorkflow] = useState<Workflow>(() => emptyWorkflow())
   const [dirty, setDirty] = useState(false)
@@ -51,6 +55,12 @@ function App() {
   const [tables, setTables] = useState<TableOut[] | null>(null)
   const [showHint, setShowHint] = useState(() => !hintDismissed())
   const [fitRequest, setFitRequest] = useState(0)
+  // The URL hash says which saved workflow is open and which view (and dashboard) is shown,
+  // so a reload or a shared link comes back to the same place.
+  const [fromHash] = useState(() => readHash(window.location.hash))
+  const [fileName, setFileName] = useState<string | null>(fromHash.workflow) // the saved file shown
+  const [view, setView] = useState<'workflow' | 'dashboard'>(fromHash.view)
+  const [dashboardStep, setDashboardStep] = useState<string | null>(fromHash.step)
   const previews = usePreviews()
 
   const change = useCallback((next: Workflow) => {
@@ -97,6 +107,37 @@ function App() {
       ),
     )
 
+  const dashboards = Object.keys(workflow.steps).filter(
+    (name) => workflow.steps[name].tool === 'dashboard',
+  )
+  // The dashboard to show: the one asked for, else the selected one, else the first.
+  const shownDashboard =
+    dashboardStep && dashboards.includes(dashboardStep)
+      ? dashboardStep
+      : selected && dashboards.includes(selected)
+        ? selected
+        : (dashboards[0] ?? null)
+  const openDashboard = (step: string | null = null) => {
+    if (dashboards.length === 0) return
+    setDashboardStep(step ?? shownDashboard)
+    setView('dashboard')
+  }
+
+  useEffect(() => {
+    const hash = writeHash({
+      workflow: fileName,
+      view,
+      step: view === 'dashboard' ? (shownDashboard ?? dashboardStep) : null,
+    })
+    if (hash !== window.location.hash) {
+      window.history.replaceState(
+        null,
+        '',
+        hash || window.location.pathname + window.location.search,
+      )
+    }
+  }, [fileName, view, shownDashboard, dashboardStep])
+
   const selectedTool = selected ? workflow.steps[selected]?.tool : undefined
   const ports = toolInfo(selectedTool ?? '')?.ports ?? []
   const activePort = port && ports.includes(port) ? port : (ports[0] ?? null)
@@ -106,7 +147,7 @@ function App() {
       ? previews.get(workflow, selected, activePort)
       : { state: 'idle' as const }
   const running = stepState.kind === 'ready' && preview.state === 'running'
-  const canRun = stepState.kind === 'ready' && !running
+  const canRun = stepState.kind === 'ready' && !running && activePort !== null
 
   // The selected step's data shows by itself: at once when a step is selected, and about a
   // second after an edit (once validation is up to date). Results are cached per upstream
@@ -164,6 +205,8 @@ function App() {
   const newWorkflow = () => {
     if (!confirmDiscard()) return
     setWorkflow(emptyWorkflow())
+    setFileName(null)
+    setView('workflow')
     setDirty(false)
     select(null)
     setFitRequest((n) => n + 1)
@@ -171,17 +214,33 @@ function App() {
 
   const open = async (name: string) => {
     if (!name || !confirmDiscard()) return
+    await load(name)
+  }
+  const load = async (name: string) => {
     try {
       const loaded = await api.loadWorkflow(name)
       setWorkflow({ ...loaded, layout: loaded.layout ?? {} })
+      setFileName(name)
+      if (!Object.values(loaded.steps).some((step) => step.tool === 'dashboard')) {
+        setView('workflow')
+      }
       setDirty(false)
       select(null)
       setFitRequest((n) => n + 1)
       setNotice(`Opened ${name}`)
     } catch (error) {
       setNotice(error instanceof ApiError ? error.message : String(error))
+      setFileName(null)
+      setView('workflow')
     }
   }
+  // Open the workflow named in the URL, once (a ref, so StrictMode's second run doesn't).
+  const loadedFromHash = useRef(false)
+  useEffect(() => {
+    if (loadedFromHash.current || !fromHash.workflow) return
+    loadedFromHash.current = true
+    void load(fromHash.workflow)
+  })
 
   const dismissHint = () => {
     setShowHint(false)
@@ -199,6 +258,7 @@ function App() {
     }
     try {
       const result = await api.saveWorkflow(workflow)
+      setFileName(workflow.name)
       setDirty(false)
       setNotice(`Saved ${result.file}`)
       refreshList()
@@ -236,16 +296,44 @@ function App() {
         <button type="button" onClick={() => void save()}>
           Save
         </button>
-        {/* aria-disabled, not disabled: browsers hide tooltips on disabled buttons. */}
-        <button
-          type="button"
-          className="primary"
-          onClick={runSelected}
-          aria-disabled={!canRun}
-          title={runTooltip(stepState, selected, running)}
-        >
-          {running ? 'Running…' : 'Run'}
-        </button>
+        <div className="view-switch" role="group" aria-label="View">
+          <button
+            type="button"
+            aria-pressed={view === 'workflow'}
+            onClick={() => setView('workflow')}
+          >
+            Workflow
+          </button>
+          {/* aria-disabled, not disabled: browsers hide tooltips on disabled buttons. */}
+          <button
+            type="button"
+            aria-pressed={view === 'dashboard'}
+            aria-disabled={dashboards.length === 0}
+            title={
+              dashboards.length === 0
+                ? 'Add a Dashboard step (Output) to the workflow first'
+                : 'Show the dashboard'
+            }
+            onClick={() => openDashboard()}
+          >
+            Dashboard
+          </button>
+        </div>
+        {view === 'workflow' && (
+          <button
+            type="button"
+            className="primary"
+            onClick={runSelected}
+            aria-disabled={!canRun}
+            title={
+              selectedTool === 'dashboard'
+                ? 'A dashboard has no rows to run: open it with Dashboard'
+                : runTooltip(stepState, selected, running)
+            }
+          >
+            {running ? 'Running…' : 'Run'}
+          </button>
+        )}
         <span className="notice" role="status">
           {planError ?? notice}
         </span>
@@ -260,55 +348,76 @@ function App() {
           ?
         </button>
       </header>
-      <Palette onAdd={addFromPalette} />
-      <main className="workspace">
-        <div className="canvas-area">
-          {showHint && (
-            <GettingStarted
-              demoAvailable={saved.some((w) => w.name === DEMO && !w.error)}
-              onOpenDemo={() => void open(DEMO)}
-              onClose={dismissHint}
+      {view === 'dashboard' && shownDashboard ? (
+        <Suspense
+          fallback={
+            <main className="dashboard-loading">
+              <span className="spinner" /> Loading the dashboard…
+            </main>
+          }
+        >
+          <Dashboard
+            key={shownDashboard}
+            workflow={workflow}
+            step={shownDashboard}
+            dashboards={dashboards}
+            onStep={setDashboardStep}
+          />
+        </Suspense>
+      ) : (
+        <>
+          <Palette onAdd={addFromPalette} />
+          <main className="workspace">
+            <div className="canvas-area">
+              {showHint && (
+                <GettingStarted
+                  demoAvailable={saved.some((w) => w.name === DEMO && !w.error)}
+                  onOpenDemo={() => void open(DEMO)}
+                  onClose={dismissHint}
+                />
+              )}
+              <ReactFlowProvider>
+                <Canvas
+                  workflow={workflow}
+                  plan={plan}
+                  selected={selected}
+                  fitRequest={fitRequest}
+                  onChange={change}
+                  onSelect={select}
+                />
+              </ReactFlowProvider>
+            </div>
+            <ResultPanel
+              workflow={workflow}
+              step={selected}
+              port={activePort}
+              ports={ports}
+              preview={preview}
+              state={stepState}
+              onPort={setPort}
+              onSelect={select}
+              onOpenDashboard={openDashboard}
             />
-          )}
-          <ReactFlowProvider>
-            <Canvas
+          </main>
+          {/* Always there, at a fixed width, so the canvas never changes size. */}
+          {selected && selected in workflow.steps ? (
+            <ConfigPanel
+              key={selected}
               workflow={workflow}
               plan={plan}
-              selected={selected}
-              fitRequest={fitRequest}
+              step={selected}
+              tables={tables}
               onChange={change}
-              onSelect={select}
+              onRename={rename}
+              onDelete={removeStep}
+              onUploaded={addTable}
             />
-          </ReactFlowProvider>
-        </div>
-        <ResultPanel
-          workflow={workflow}
-          step={selected}
-          port={activePort}
-          ports={ports}
-          preview={preview}
-          state={stepState}
-          onPort={setPort}
-          onSelect={select}
-        />
-      </main>
-      {/* Always there, at a fixed width, so the canvas never changes size. */}
-      {selected && selected in workflow.steps ? (
-        <ConfigPanel
-          key={selected}
-          workflow={workflow}
-          plan={plan}
-          step={selected}
-          tables={tables}
-          onChange={change}
-          onRename={rename}
-          onDelete={removeStep}
-          onUploaded={addTable}
-        />
-      ) : (
-        <aside className="config config-empty" aria-label="Step settings">
-          <p className="hint">Select a step to see its settings.</p>
-        </aside>
+          ) : (
+            <aside className="config config-empty" aria-label="Step settings">
+              <p className="hint">Select a step to see its settings.</p>
+            </aside>
+          )}
+        </>
       )}
     </div>
   )

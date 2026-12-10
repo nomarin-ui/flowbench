@@ -7,11 +7,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.routes import EXAMPLE_WORKFLOW
+from app.api.routes import EXAMPLE_WORKFLOW, DashboardCache
+from app.api.schemas import DashboardOut
 from app.demo_data import generate, write_duckdb
 from app.engine.workflow import load_workflow_file
 from app.main import create_app
 from app.settings import Settings
+from app.targets.duckdb_target import DuckDBTarget
 
 
 @pytest.fixture(scope="module")
@@ -357,3 +359,141 @@ def test_demo_workflow_in_repo_runs(client: TestClient) -> None:
     assert [c["name"] for c in ranked["columns"]] == ["region", "revenue", "orders"]
     revenue = [row[1] for row in ranked["rows"]]
     assert revenue == sorted(revenue, reverse=True)
+
+
+# ---------------------------------------------------------------- dashboard
+
+
+def with_board(**config: Any) -> dict[str, Any]:
+    workflow = example()
+    workflow["steps"]["board"] = {"tool": "dashboard", "inputs": ["this_year"], **config}
+    return workflow
+
+
+def test_dashboard_returns_kpis_charts_table_and_overview(client: TestClient) -> None:
+    workflow = with_board(
+        date={"column": "order_date", "period": "month"},
+        filters=["region"],
+        kpis=[{"label": "Revenue", "measure": {"sum": "revenue"}}],
+        charts=[{"x": "region", "measure": {"sum": "revenue"}},
+                {"x": "order_date", "measure": {"sum": "revenue"}}],
+        table={"columns": ["order_id", "region", "revenue"]},
+    )  # fmt: skip
+    response = client.post("/api/dashboard", json={"workflow": workflow, "step": "board"})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["period"]["label"] == "Nov 2026" and data["period"]["start"] == "2026-11-01"
+    (kpi,) = data["kpis"]
+    assert kpi["label"] == "Revenue" and isinstance(kpi["value"], float)
+    assert kpi["change"] == pytest.approx((kpi["current"] - kpi["previous"]) / kpi["previous"])
+    bars, line = data["charts"]
+    assert bars["type"] == "bar" and bars["points"][0][1] >= bars["points"][-1][1]
+    assert line["type"] == "line" and line["points"][0][0] == "2026-01-01"
+    assert data["table"]["row_count"] > 5 and len(data["table"]["rows"]) == 5
+    assert data["filter_options"][0]["column"] == "region"
+    assert data["date_range"][0] >= "2026-01-01"
+    assert "has the highest total revenue" in data["highlights"][0]["text"]
+    assert data["highlights"][0]["rule"] == "top" and data["locale"] == "nl-NL"
+    (quality,) = data["quality"]
+    assert quality["source"] == "this_year" and quality["row_count"] == data["table"]["row_count"]
+    region = next(c for c in quality["columns"] if c["column"] == "region")
+    assert region["empty"] > 0  # the demo data has customers without a region
+
+    filtered = client.post("/api/dashboard", json={
+        "workflow": workflow, "step": "board", "overview": False,
+        "filters": {"region": ["North"]}, "date_to": "2026-06-30",
+    }).json()  # fmt: skip
+    assert filtered["period"]["label"] == "Jun 2026"
+    # The region chart keeps every region (the filter is on its own column) ...
+    assert {"North", "South"} <= {p[0] for p in filtered["charts"][0]["points"]}
+    # ... while the other charts and the tiles show North only.
+    north_total = sum(p[1] for p in filtered["charts"][1]["points"])
+    assert north_total == pytest.approx(filtered["kpis"][0]["value"])
+    assert filtered["filter_options"] == [] and filtered["date_range"] is None
+    assert filtered["quality"] == []
+
+
+@pytest.mark.parametrize(
+    ("step", "config", "message"),
+    [
+        ("this_year", {}, "step 'this_year' is not a dashboard"),
+        ("nope", {}, "unknown step 'nope'"),
+        ("board", {"kpis": [{"measure": {"sum": "nope"}}]}, "fix the problems in 'board' first"),
+    ],
+)
+def test_dashboard_problems_are_422(
+    client: TestClient, step: str, config: dict, message: str
+) -> None:
+    response = client.post("/api/dashboard", json={"workflow": with_board(**config), "step": step})
+    assert response.status_code == 422
+    assert response.json()["detail"]["issues"][0]["message"] == message
+
+
+def test_dashboard_bad_filter_column_is_422(client: TestClient) -> None:
+    response = client.post("/api/dashboard", json={
+        "workflow": with_board(), "step": "board", "filters": {"colour": ["red"]},
+    })  # fmt: skip
+    assert response.status_code == 422
+    assert "no input has that column" in response.json()["detail"]["issues"][0]["message"]
+
+
+def test_run_skips_dashboards_and_refuses_to_run_one(client: TestClient) -> None:
+    workflow = with_board(kpis=[{"measure": {"sum": "revenue"}}])
+    response = client.post("/api/run", json={"workflow": workflow})
+    assert response.status_code == 200 and response.json()["ok"]
+    assert response.json()["steps"]["board"]["outputs"] == {}
+    response = client.post("/api/run", json={"workflow": workflow, "steps": ["board"]})
+    assert response.status_code == 422
+
+
+def test_dashboard_answers_are_cached_per_upstream_chain_and_filters(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    execute = DuckDBTarget.execute
+
+    def counted(self: DuckDBTarget, sql: str, max_rows: int, timeout_s: float) -> Any:
+        calls.append(sql)
+        return execute(self, sql, max_rows, timeout_s)
+
+    monkeypatch.setattr(DuckDBTarget, "execute", counted)
+    workflow = with_board(kpis=[{"measure": {"sum": "revenue"}}], filters=["region"])
+
+    def ask(workflow: dict[str, Any], **body: Any) -> tuple[dict, int]:
+        before = len(calls)
+        response = client.post(
+            "/api/dashboard",
+            json={"workflow": workflow, "step": "board", "overview": False, **body},
+        )
+        assert response.status_code == 200, response.text
+        return response.json(), len(calls) - before  # fmt: skip
+
+    everything, queries = ask(workflow)
+    assert queries > 0
+    north, queries = ask(workflow, filters={"region": ["North"]})
+    assert queries > 0 and north["kpis"][0]["value"] < everything["kpis"][0]["value"]
+    # Back to an earlier filter: no queries.
+    assert ask(workflow) == (everything, 0)
+    # Moving steps, or editing a step the dashboard doesn't read from, keeps the cache ...
+    moved = copy.deepcopy(workflow)
+    moved["layout"] = {"board": [10, 20]}
+    moved["steps"]["ranked"]["by"] = {"orders": "desc"}
+    assert ask(moved) == (everything, 0)
+    # ... editing one it reads from does not.
+    edited = copy.deepcopy(workflow)
+    edited["steps"]["this_year"]["where"] = "order_date >= DATE '2026-06-01'"
+    _, queries = ask(edited)
+    assert queries > 0
+
+
+def test_dashboard_cache_forgets_old_answers() -> None:
+    cache = DashboardCache(size=2, ttl_s=60)
+    a, b, c = (DashboardOut.model_construct(step=s) for s in "abc")
+    cache.put("a", a)
+    cache.put("b", b)
+    assert cache.get("a") is a  # now the most recent
+    cache.put("c", c)
+    assert (cache.get("a"), cache.get("b"), cache.get("c")) == (a, None, c)
+    expired = DashboardCache(ttl_s=0)
+    expired.put("a", a)
+    assert expired.get("a") is None

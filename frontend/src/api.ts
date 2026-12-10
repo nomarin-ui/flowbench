@@ -64,6 +64,86 @@ export interface WorkflowSummary {
   error?: string | null
 }
 
+export interface PeriodOut {
+  column: string
+  period: 'month' | 'quarter' | 'year'
+  start: string
+  end: string
+  previous_start: string
+  label: string
+  previous_label: string
+}
+
+export interface KpiOut {
+  label: string
+  function: string
+  column: string
+  format: string
+  value: unknown
+  current: unknown
+  previous: unknown
+  change: number | null
+  /** This tile's query failed (the others may be fine). */
+  error?: string | null
+}
+
+export interface ChartOut {
+  label: string
+  type: 'bar' | 'line'
+  x: string
+  x_type: string
+  function: string
+  column: string
+  format: string
+  points: [unknown, unknown][]
+  total_categories: number | null
+  error?: string | null
+}
+
+export interface HighlightOut {
+  rule: 'top' | 'bottom' | 'mover' | 'stand_out'
+  /** The rule that produced it, in words. */
+  why: string
+  text: string
+}
+
+export interface QualityOut {
+  source: string
+  row_count: number
+  duplicate_rows: number
+  columns: { column: string; type: string; empty: number; problems: string[] }[]
+}
+
+export interface DashboardOut {
+  step: string
+  title: string | null
+  inputs: string[]
+  locale: string
+  period: PeriodOut | null
+  kpis: KpiOut[]
+  charts: ChartOut[]
+  table: {
+    columns: ColumnOut[]
+    rows: unknown[][]
+    row_count: number
+    truncated: boolean
+    error?: string | null
+  } | null
+  filter_options: { column: string; values: unknown[]; more: boolean }[]
+  date_range: [string, string] | null
+  highlights: HighlightOut[]
+  quality: QualityOut[]
+}
+
+export interface DashboardRequest {
+  workflow: Workflow
+  step: string
+  filters: Record<string, unknown[]>
+  date_from: string | null
+  date_to: string | null
+  overview: boolean
+}
+
 /** An error from the API, with readable messages. */
 export class ApiError extends Error {
   readonly status: number
@@ -84,8 +164,11 @@ export const SERVER_DOWN = 'Can’t reach the Flowbench server. Is `npm run dev`
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(path, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+    response = await fetch(path, { ...init, signal })
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
     if (error instanceof DOMException && error.name === 'TimeoutError') {
       throw new ApiError(0, 'The server didn’t answer within 60 seconds. Try Run again.')
     }
@@ -119,6 +202,8 @@ export const api = {
   validate: (workflow: Workflow) => request<PlanOut>('/api/validate', json('POST', workflow)),
   run: (workflow: Workflow, steps?: string[]) =>
     request<PlanOut>('/api/run', json('POST', { workflow, steps })),
+  dashboard: (body: DashboardRequest, signal?: AbortSignal) =>
+    request<DashboardOut>('/api/dashboard', { ...json('POST', body), signal }),
   listWorkflows: () => request<WorkflowSummary[]>('/api/workflows'),
   loadWorkflow: (name: string) => request<Workflow>(`/api/workflows/${encodeURIComponent(name)}`),
   saveWorkflow: (workflow: Workflow) =>

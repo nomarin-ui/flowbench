@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.engine.dashboard import DashboardData
 from app.engine.planner import Plan
 from app.engine.runner import OutputResult
 from app.engine.workflow import Issue
@@ -160,3 +161,133 @@ def json_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): json_value(v) for k, v in value.items()}
     return str(value)
+
+
+# ---------------------------------------------------------------- dashboard
+
+
+class PeriodOut(BaseModel):
+    column: str
+    period: Literal["month", "quarter", "year"]
+    start: dt.date = Field(description="first day of the latest complete period")
+    end: dt.date = Field(description="first day after it")
+    previous_start: dt.date
+    label: str = Field(examples=["Nov 2026"])
+    previous_label: str = Field(examples=["Oct 2026"])
+
+
+class KpiOut(BaseModel):
+    label: str
+    function: str
+    column: str
+    format: Literal["number", "currency", "percent"]
+    value: Any = Field(description="for all rows the filters let through")
+    current: Any = Field(None, description="in the latest complete period (needs `date`)")
+    previous: Any = Field(None, description="in the period before")
+    change: float | None = Field(None, description="(current - previous) / |previous|")
+    error: str | None = Field(None, description="this tile's query failed (the others are fine)")
+
+
+class ChartOut(BaseModel):
+    label: str
+    type: Literal["bar", "line"]
+    x: str
+    x_type: str
+    function: str
+    column: str
+    format: Literal["number", "currency", "percent"]
+    points: list[tuple[Any, Any]] = Field(description="[x, y] pairs")
+    total_categories: int | None = Field(None, description="bars: categories before the top 20")
+    error: str | None = Field(None, description="this tile's query failed (the others are fine)")
+
+
+class TableDataOut(BaseModel):
+    columns: list[ColumnOut]
+    rows: list[list[Any]]
+    row_count: int
+    truncated: bool
+    error: str | None = Field(None, description="this tile's query failed (the others are fine)")
+
+
+class FilterOptionsOut(BaseModel):
+    column: str
+    values: list[Any] = Field(description="the values to choose from; null = empty")
+    more: bool = Field(description="there are more values than listed")
+
+
+class ColumnQualityOut(BaseModel):
+    column: str
+    type: str
+    empty: int = Field(description="empty (NULL) values")
+    problems: list[str] = Field(description="other findings, as short sentences")
+
+
+class QualityOut(BaseModel):
+    source: str = Field(description="the input (step or step.port)")
+    row_count: int
+    duplicate_rows: int = Field(description="rows that repeat another row exactly")
+    columns: list[ColumnQualityOut]
+
+
+class HighlightOut(BaseModel):
+    rule: Literal["top", "bottom", "mover", "stand_out"]
+    why: str = Field(description="the rule that produced it, in words")
+    text: str = Field(description="the sentence, with the numbers it is based on")
+
+
+class DashboardOut(BaseModel):
+    step: str
+    title: str | None
+    inputs: list[str]
+    locale: str = Field(description="number format of the dashboard, e.g. nl-NL")
+    period: PeriodOut | None
+    kpis: list[KpiOut]
+    charts: list[ChartOut]
+    table: TableDataOut | None
+    filter_options: list[FilterOptionsOut] = Field(description="only with `overview`")
+    date_range: tuple[Any, Any] | None = Field(description="only with `overview`")
+    highlights: list[HighlightOut] = Field(description="rule-based, for the current filters")
+    quality: list[QualityOut] = Field(description="per input, not filtered; only with `overview`")
+
+
+def dashboard_out(data: DashboardData) -> DashboardOut:
+    period = data.period
+    return DashboardOut(
+        step=data.step,
+        title=data.title,
+        inputs=data.inputs,
+        locale=data.locale,
+        period=PeriodOut(**vars(period)) if period else None,
+        kpis=[
+            KpiOut(label=k.label, function=k.function, column=k.column, format=k.format,
+                   value=json_value(k.value), current=json_value(k.current),
+                   previous=json_value(k.previous), change=k.change, error=k.error)
+            for k in data.kpis
+        ],
+        charts=[
+            ChartOut(label=c.label, type=c.type, x=c.x, x_type=c.x_type, function=c.function,
+                     column=c.column, format=c.format, total_categories=c.total_categories,
+                     points=[(json_value(x), json_value(y)) for x, y in c.points], error=c.error)
+            for c in data.charts
+        ],
+        table=TableDataOut(
+            columns=[column_out(c) for c in data.table.columns],
+            rows=[[json_value(v) for v in row] for row in data.table.rows],
+            row_count=data.table.row_count,
+            truncated=data.table.truncated,
+            error=data.table.error,
+        ) if data.table else None,
+        filter_options=[
+            FilterOptionsOut(column=f.column, values=[json_value(v) for v in f.values],
+                             more=f.more)
+            for f in data.filter_options
+        ],
+        date_range=(json_value(data.date_range[0]), json_value(data.date_range[1]))
+        if data.date_range else None,
+        highlights=[HighlightOut(**vars(h)) for h in data.highlights],
+        quality=[
+            QualityOut(source=q.source, row_count=q.row_count, duplicate_rows=q.duplicate_rows,
+                       columns=[ColumnQualityOut(**vars(c)) for c in q.columns])
+            for q in data.quality
+        ],
+    )  # fmt: skip

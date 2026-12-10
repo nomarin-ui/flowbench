@@ -57,6 +57,12 @@ def check_workflow(workflow: Workflow) -> CheckedWorkflow:
                 issues.append(Issue(name, f"unknown input step {target!r}"))
                 broken.add(name)
                 continue
+            if target in tools and not TOOL_PORTS[tools[target]]:
+                issues.append(
+                    Issue(name, f"step {target!r} is a {tools[target]}: no step can read from it")
+                )
+                broken.add(name)
+                continue
             if port is not None and target in tools and port not in TOOL_PORTS[tools[target]]:
                 ports = ", ".join(TOOL_PORTS[tools[target]])
                 issues.append(

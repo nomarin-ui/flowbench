@@ -1,0 +1,90 @@
+{
+  "values": [
+    {
+      "value": 412000,
+      "format": "currency",
+      "locale": "nl-NL",
+      "full": "€ 412.000",
+      "short": "€ 412k"
+    },
+    { "value": 0.061, "format": "percent", "locale": "nl-NL", "full": "6,1%", "short": "6,1%" },
+    { "value": 0.4, "format": "percent", "locale": "nl-NL", "full": "40%", "short": "40%" },
+    {
+      "value": 1234567.891,
+      "format": "number",
+      "locale": "nl-NL",
+      "full": "1.234.568",
+      "short": "1,2M"
+    },
+    {
+      "value": 1234567.891,
+      "format": "number",
+      "locale": "en-US",
+      "full": "1,234,568",
+      "short": "1.2M"
+    },
+    {
+      "value": 1234567.891,
+      "format": "currency",
+      "locale": "de-DE",
+      "full": "1.234.568 €",
+      "short": "1,2M €"
+    },
+    {
+      "value": 1234567.891,
+      "format": "currency",
+      "locale": "en-GB",
+      "full": "€1,234,568",
+      "short": "€1.2M"
+    },
+    { "value": 412345, "format": "number", "locale": "en-GB", "full": "412,345", "short": "412k" },
+    { "value": 12500, "format": "number", "locale": "nl-NL", "full": "12.500", "short": "12,5k" },
+    { "value": 9999, "format": "number", "locale": "nl-NL", "full": "9.999", "short": "9.999" },
+    {
+      "value": 3450000000,
+      "format": "number",
+      "locale": "nl-NL",
+      "full": "3.450.000.000",
+      "short": "3,5B"
+    },
+    {
+      "value": 150000000,
+      "format": "number",
+      "locale": "nl-NL",
+      "full": "150.000.000",
+      "short": "150M"
+    },
+    { "value": 2.345, "format": "number", "locale": "nl-NL", "full": "2,35", "short": "2,35" },
+    { "value": 7, "format": "number", "locale": "nl-NL", "full": "7", "short": "7" },
+    {
+      "value": 25.5,
+      "format": "currency",
+      "locale": "nl-NL",
+      "full": "€ 25,50",
+      "short": "€ 25,50"
+    },
+    {
+      "value": -1224.4,
+      "format": "number",
+      "locale": "nl-NL",
+      "full": "-1.224",
+      "short": "-1.224"
+    },
+    {
+      "value": -52000,
+      "format": "currency",
+      "locale": "nl-NL",
+      "full": "€ -52.000",
+      "short": "€ -52k"
+    },
+    { "value": 0.125, "format": "percent", "locale": "de-DE", "full": "12,5 %", "short": "12,5 %" },
+    { "value": null, "format": "number", "locale": "nl-NL", "full": "–", "short": "–" }
+  ],
+  "changes": [
+    { "change": 0.123, "locale": "nl-NL", "text": "+12%" },
+    { "change": -0.4651, "locale": "nl-NL", "text": "-47%" },
+    { "change": 0.001, "locale": "en-US", "text": "0%" },
+    { "change": 12.5, "locale": "nl-NL", "text": "+1.250%" },
+    { "change": null, "locale": "nl-NL", "text": "–" }
+  ]
+}

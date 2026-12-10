@@ -57,6 +57,7 @@ step's default port (listed first below).
 | `union` | `mode`: `by_name` (default) or `by_position` | `inputs` (list, 2 or more) | `out` |
 | `summarize` | `group_by` (list), `measures` (map output name → `{function: column}`) | `input` | `out` |
 | `sort` | `by` (ordered map column → `asc` / `desc`) | `input` | `out` |
+| `dashboard` | `title`, `date`, `filters`, `kpis`, `charts`, `table` (all optional, see below) | `inputs` (list, 1 or more) | none |
 
 ### Rules per tool
 
@@ -83,6 +84,9 @@ step's default port (listed first below).
   and `avg` need a number column. `count` and `count_distinct` count non-empty values. Rows with
   an empty (NULL) group value form their own group; without `group_by` the result is one row.
   The output is sorted by the group columns (empty values last).
+- **dashboard**: an end point; no step can read from it and it is not part of a run. Its
+  numbers are aggregates calculated where the data lives, for the current dashboard filters.
+  See [Dashboard](#dashboard) below.
 - **sort**: NULLs sort last. The order applies to this step's output; later steps do not
   guarantee they keep it.
 
@@ -148,6 +152,45 @@ loaded and saved, so work in progress is never lost. It can't be run until the p
 fixed. Steps that read from a broken step are "blocked" rather than reported as errors.
 Individual steps whose own inputs are all fine can still be previewed.
 
+### Dashboard
+
+```yaml
+  board:
+    tool: dashboard
+    inputs: [this_year, customers]       # 1 or more step outputs
+    title: Revenue this year             # optional
+    locale: nl-NL                        # optional number format: nl-NL (default), en-GB, en-US, de-DE
+    date: {column: order_date, period: month}   # optional; period: month, quarter or year
+    filters: [region, segment]           # optional: filter lists at the top of the dashboard
+    kpis:                                # optional: number tiles
+    - {label: Revenue, measure: {sum: revenue}, format: currency}
+    - {measure: {count_distinct: order_id}}
+    charts:                              # optional
+    - {type: bar, x: region, measure: {sum: revenue}}
+    - {x: order_date, measure: {sum: revenue}, label: Revenue per month}
+    table: {source: customers, columns: [name, email, region]}   # optional detail table
+```
+
+- A **measure** is `{function: column}` with the Summarize functions (`sum`, `avg`, `min`,
+  `max`, `count`, `count_distinct`). `label` is optional (default e.g. "total revenue").
+- `format` (KPI tiles and charts): `number` (default), `currency` (euro) or `percent` (0.061
+  shows as 6,1%). Large numbers are abbreviated on tiles and axes (412k, 1,2M) with the full
+  value on hover. `locale` sets the separators and the euro sign's position for the whole
+  dashboard, highlights included: nl-NL `€ 412.000`, en-GB `€412,000`, de-DE `412.000 €`.
+- KPI tiles, charts and the table read from the first input unless they name another one of
+  the dashboard's `inputs` in `source`.
+- **Charts**: `type` is `auto` (default), `bar` or `line`. `auto` draws a line over a date
+  column and bars otherwise. Over a date column, values are grouped per `date.period` (month
+  if no `date` is set). Bars show the 20 largest values.
+- **`date`**: the date column used for the date-range filter, for line charts over time and
+  for each KPI's change against the previous period. It is used in every input that has it.
+- **`filters`**: columns that get a filter list. A filter (and the date range) applies to
+  every input that has that column. Clicking a bar filters on that value too.
+- Every column must exist in the input it is read from (in at least one input for `date` and
+  `filters`); `sum` and `avg` need a number column.
+- Written one line per field and per widget (rather than one line per step), so changes show
+  up clearly in Git.
+
 ### Not yet supported
 
-Any other `tool` value is rejected, including `dashboard` until Phase 2.
+Any other `tool` value is rejected.

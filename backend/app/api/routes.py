@@ -1,8 +1,14 @@
-"""API routes: tables, uploads, validate, run and workflow files."""
+"""API routes: tables, uploads, validate, run, dashboard and workflow files."""
 
 from __future__ import annotations
 
+import datetime as dt
+import hashlib
+import json
 import tempfile
+import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -10,8 +16,18 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app.api.schemas import PlanOut, SavedOut, TableOut, WorkflowSummary, plan_out, table_out
+from app.api.schemas import (
+    DashboardOut,
+    PlanOut,
+    SavedOut,
+    TableOut,
+    WorkflowSummary,
+    dashboard_out,
+    plan_out,
+    table_out,
+)
 from app.engine.compiler import CompileError
+from app.engine.dashboard import DashboardError, Filters, dashboard_data
 from app.engine.planner import Plan, plan_workflow
 from app.engine.runner import all_outputs, parse_refs, run_outputs
 from app.engine.tools.base import PlanContext
@@ -21,11 +37,13 @@ from app.engine.workflow import (
     WorkflowFormatError,
     load_workflow_file,
     save_workflow_file,
+    split_ref,
+    step_inputs,
     workflow_from_data,
     workflow_path,
 )
 from app.settings import Settings
-from app.targets.base import ExecutionTarget, TableInfo, TableNotFoundError
+from app.targets.base import ExecutionTarget, QueryError, TableInfo, TableNotFoundError
 from app.targets.duckdb_target import DuckDBTarget
 from app.uploads import UploadError, exists_error, import_csv, table_exists, table_name_for
 
@@ -66,8 +84,80 @@ class RunRequest(BaseModel):
     )
 
 
+class DashboardCache:
+    """Recent dashboard answers, so going back to an earlier filter is instant.
+
+    Keyed on the dashboard step and the steps feeding it (not the layout or other steps), the
+    filters, ``overview`` and the data's version. Answers with a failed tile are not kept, and
+    nothing is kept longer than ``ttl_s`` (data on a remote target can change without notice).
+    """
+
+    def __init__(self, size: int = 64, ttl_s: float = 600) -> None:
+        self.size, self.ttl_s = size, ttl_s
+        self._items: OrderedDict[str, tuple[float, DashboardOut]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: str) -> DashboardOut | None:
+        with self._lock:
+            item = self._items.get(key)
+            if item is None or time.monotonic() - item[0] > self.ttl_s:
+                self._items.pop(key, None)
+                return None
+            self._items.move_to_end(key)
+            return item[1]
+
+    def put(self, key: str, value: DashboardOut) -> None:
+        with self._lock:
+            self._items[key] = (time.monotonic(), value)
+            self._items.move_to_end(key)
+            while len(self._items) > self.size:
+                self._items.popitem(last=False)
+
+
+def upstream_chain(plan: Plan, step: str) -> list[str]:
+    """``step`` and every step it reads from, directly or not."""
+    seen: list[str] = []
+    todo = [step]
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in plan.checked.steps:
+            continue
+        seen.append(name)
+        todo += [split_ref(ref)[0] for ref in step_inputs(plan.checked.steps[name])]
+    return sorted(seen)
+
+
+def has_failed_tile(data: DashboardOut) -> bool:
+    tiles: list[Any] = [*data.kpis, *data.charts, *([data.table] if data.table else [])]
+    return any(t.error for t in tiles)
+
+
+class DashboardRequest(BaseModel):
+    workflow: dict[str, Any] = Field(examples=[EXAMPLE_WORKFLOW])
+    step: str = Field(description="The dashboard step", examples=["board"])
+    filters: dict[str, list[Any]] = Field(
+        default_factory=dict,
+        description="Column → values to keep (null = empty). Applies to every input that "
+        "has the column.",
+        examples=[{"region": ["North", "South"]}],
+    )
+    date_from: dt.date | None = Field(None, description="Keep rows on or after this day")
+    date_to: dt.date | None = Field(None, description="Keep rows on or before this day")
+    overview: bool = Field(
+        True,
+        description="Also return what doesn't depend on the filters (filter lists, date "
+        "range). Leave it off when only the filters changed.",
+    )
+
+
 def create_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api")
+    dashboard_cache = DashboardCache()
+
+    def data_version() -> list[int]:
+        files = (settings.demo_db, settings.uploads_db)
+        return [f.stat().st_mtime_ns if f.exists() else 0 for f in files]
+
     targets: dict[str, ExecutionTarget] = {
         "local": DuckDBTarget({"demo": settings.demo_db, "uploads": settings.uploads_db}),
     }
@@ -159,6 +249,41 @@ def create_router(settings: Settings) -> APIRouter:
         )  # fmt: skip
         return plan_out(plan, results)
 
+    @router.post("/dashboard")
+    def dashboard(request: DashboardRequest) -> DashboardOut:
+        """The numbers of a dashboard step for the given filters: KPI tiles (with the change
+        against the previous period when the dashboard has a date column), chart points and
+        the detail table. Calculated where the data lives; only aggregates come back."""
+        parsed = _parse(request.workflow)
+        plan, extra, target = plan_for(parsed)
+        if extra or target is None:
+            raise HTTPException(422, {"issues": [issue_out_dict(i) for i in extra]})
+        filters = Filters(request.filters, request.date_from, request.date_to)
+        chain = {name: parsed.steps[name] for name in upstream_chain(plan, request.step)}
+        key = hashlib.sha256(json.dumps(
+            [parsed.connection, chain, request.step, sorted(request.filters.items()),
+             request.date_from, request.date_to, request.overview, data_version()],
+            sort_keys=True, default=str,
+        ).encode()).hexdigest()  # fmt: skip
+        cached = dashboard_cache.get(key)
+        if cached is not None:
+            return cached
+        try:
+            data = dashboard_data(
+                plan, request.step, target, filters, overview=request.overview,
+                max_rows=settings.preview_rows, timeout_s=settings.query_timeout_s,
+            )  # fmt: skip
+        except DashboardError as exc:
+            raise HTTPException(
+                422, {"issues": [{"step": request.step, "message": str(exc)}]}
+            ) from exc
+        except QueryError as exc:
+            raise HTTPException(500, f"the dashboard query failed: {exc}") from exc
+        answer = dashboard_out(data)
+        if not has_failed_tile(answer):
+            dashboard_cache.put(key, answer)
+        return answer
+
     @router.get("/workflows")
     def list_workflows() -> list[WorkflowSummary]:
         """Workflow files in the workflows folder."""
@@ -212,6 +337,10 @@ def _parse(data: dict[str, Any]) -> Workflow:
         return workflow_from_data(data)
     except WorkflowFormatError as exc:
         raise _format_error(exc) from exc
+
+
+def issue_out_dict(issue: Issue) -> dict[str, Any]:
+    return {"step": issue.step, "message": issue.message, "field": issue.field}
 
 
 def _format_error(exc: WorkflowFormatError) -> HTTPException:

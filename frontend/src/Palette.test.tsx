@@ -5,7 +5,7 @@ import { Palette } from './Palette.tsx'
 
 afterEach(cleanup)
 
-test('shows the eight tools and adds one on click', () => {
+test('shows the nine tools and adds one on click', () => {
   const onAdd = vi.fn()
   render(<Palette onAdd={onAdd} />)
   const tools = screen.getAllByRole('button')
@@ -18,6 +18,7 @@ test('shows the eight tools and adds one on click', () => {
     'Join',
     'Union',
     'Summarize',
+    'Dashboard',
   ])
   fireEvent.click(screen.getByText('Join'))
   expect(onAdd).toHaveBeenCalledWith('join')
