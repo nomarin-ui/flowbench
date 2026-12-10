@@ -52,6 +52,7 @@ class QueryTimeoutError(QueryError):
 class ExecutionTarget(Protocol):
     name: str  # connection name, e.g. "local"
     dialect: str  # SQLGlot dialect the compiler writes for: "duckdb" (later "databricks")
+    max_parallel: int  # how many queries may run at the same time (``execute`` from threads)
 
     def list_tables(self) -> list[TableInfo]: ...
 

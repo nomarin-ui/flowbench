@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import threading
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -34,6 +36,7 @@ from app.engine.workflow import (
     parse_step,
     workflow_from_data,
 )
+from app.targets.base import QueryError
 from app.targets.duckdb_target import DuckDBTarget
 
 
@@ -535,3 +538,75 @@ def test_far_values_are_reported_only_when_rare(target: DuckDBTarget) -> None:
     dash = plan.steps["board"].planned.state["dashboard"]
     (report,) = quality(Sources(plan, "board", dash, target, Filters(), 10))
     assert [c.problems for c in report.columns if c.column in ("amount", "day")] == [[], []]
+
+
+class Watched:
+    """Wraps a target: counts the queries running at once and fails those that select ``fail``."""
+
+    def __init__(self, inner: DuckDBTarget, max_parallel: int, fail: str | None = None) -> None:
+        self.inner, self.max_parallel, self.fail = inner, max_parallel, fail
+        self.name, self.dialect = inner.name, inner.dialect
+        self.running = self.most = 0
+        self.lock = threading.Lock()
+
+    def describe_table(self, table: str) -> Any:
+        return self.inner.describe_table(table)
+
+    def execute(self, sql: str, max_rows: int, timeout_s: float) -> Any:
+        with self.lock:
+            self.running += 1
+            self.most = max(self.most, self.running)
+        try:
+            time.sleep(0.02)
+            if self.fail and self.fail in sql.split(" FROM (", 1)[0]:  # not in the input's SQL
+                raise QueryError(f"no access to {self.fail}")
+            return self.inner.execute(sql, max_rows, timeout_s)
+        finally:
+            with self.lock:
+                self.running -= 1
+
+
+TILES = {
+    "date": {"column": "day", "period": "month"},
+    "filters": ["region"],
+    "kpis": [REVENUE],
+    "charts": [{"x": "region", "measure": {"sum": "amount"}},
+               {"x": "region", "measure": {"sum": "qty"}},
+               {"x": "day", "measure": {"sum": "amount"}}],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("max_parallel", [1, 4])
+def test_queries_run_side_by_side_up_to_the_targets_limit(
+    target: DuckDBTarget, max_parallel: int
+) -> None:
+    watched = Watched(target, max_parallel)
+    plan = make_plan(target, board(**TILES))
+    data = dashboard_data(plan, "board", watched, Filters(), overview=True, max_rows=10,
+                          timeout_s=10)  # fmt: skip
+    assert watched.most == max_parallel
+    # Same answer as one query at a time.
+    assert data == data_for(target, TILES)
+
+
+def test_a_failing_tile_shows_its_error_and_the_others_still_load(target: DuckDBTarget) -> None:
+    watched = Watched(target, 4, fail='"qty"')
+    plan = make_plan(target, board(**TILES, table={"columns": ["qty"]}))
+    data = dashboard_data(plan, "board", watched, Filters(), overview=False, max_rows=10,
+                          timeout_s=10)  # fmt: skip
+    amount, qty, line = data.charts
+    assert qty.error == 'no access to "qty"' and qty.points == []
+    assert amount.error is None and len(amount.points) == 5 and line.points
+    assert data.kpis[0].error is None and data.kpis[0].value is not None
+    assert data.table is not None and data.table.error == 'no access to "qty"'
+    assert data.table.columns[0].name == "qty"
+    # Highlights still come from the charts that loaded.
+    assert any("amount" in h.why or "Revenue" in h.text for h in data.highlights)
+    assert all("qty" not in h.why for h in data.highlights)
+
+
+def test_tiles_have_no_value_when_the_filters_leave_no_rows(target: DuckDBTarget) -> None:
+    config = {"date": {"column": "day"}, "kpis": [REVENUE, {"measure": {"count": "sale_id"}}]}
+    data = data_for(target, config, Filters(date_from=dt.date(2030, 1, 1)), overview=False)
+    assert [k.value for k in data.kpis] == [None, None]
+    assert data_for(target, config, overview=False).kpis[1].value == 1820

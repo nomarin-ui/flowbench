@@ -7,11 +7,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.routes import EXAMPLE_WORKFLOW
+from app.api.routes import EXAMPLE_WORKFLOW, DashboardCache
+from app.api.schemas import DashboardOut
 from app.demo_data import generate, write_duckdb
 from app.engine.workflow import load_workflow_file
 from app.main import create_app
 from app.settings import Settings
+from app.targets.duckdb_target import DuckDBTarget
 
 
 @pytest.fixture(scope="module")
@@ -442,3 +444,56 @@ def test_run_skips_dashboards_and_refuses_to_run_one(client: TestClient) -> None
     assert response.json()["steps"]["board"]["outputs"] == {}
     response = client.post("/api/run", json={"workflow": workflow, "steps": ["board"]})
     assert response.status_code == 422
+
+
+def test_dashboard_answers_are_cached_per_upstream_chain_and_filters(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    execute = DuckDBTarget.execute
+
+    def counted(self: DuckDBTarget, sql: str, max_rows: int, timeout_s: float) -> Any:
+        calls.append(sql)
+        return execute(self, sql, max_rows, timeout_s)
+
+    monkeypatch.setattr(DuckDBTarget, "execute", counted)
+    workflow = with_board(kpis=[{"measure": {"sum": "revenue"}}], filters=["region"])
+
+    def ask(workflow: dict[str, Any], **body: Any) -> tuple[dict, int]:
+        before = len(calls)
+        response = client.post(
+            "/api/dashboard",
+            json={"workflow": workflow, "step": "board", "overview": False, **body},
+        )
+        assert response.status_code == 200, response.text
+        return response.json(), len(calls) - before  # fmt: skip
+
+    everything, queries = ask(workflow)
+    assert queries > 0
+    north, queries = ask(workflow, filters={"region": ["North"]})
+    assert queries > 0 and north["kpis"][0]["value"] < everything["kpis"][0]["value"]
+    # Back to an earlier filter: no queries.
+    assert ask(workflow) == (everything, 0)
+    # Moving steps, or editing a step the dashboard doesn't read from, keeps the cache ...
+    moved = copy.deepcopy(workflow)
+    moved["layout"] = {"board": [10, 20]}
+    moved["steps"]["ranked"]["by"] = {"orders": "desc"}
+    assert ask(moved) == (everything, 0)
+    # ... editing one it reads from does not.
+    edited = copy.deepcopy(workflow)
+    edited["steps"]["this_year"]["where"] = "order_date >= DATE '2026-06-01'"
+    _, queries = ask(edited)
+    assert queries > 0
+
+
+def test_dashboard_cache_forgets_old_answers() -> None:
+    cache = DashboardCache(size=2, ttl_s=60)
+    a, b, c = (DashboardOut.model_construct(step=s) for s in "abc")
+    cache.put("a", a)
+    cache.put("b", b)
+    assert cache.get("a") is a  # now the most recent
+    cache.put("c", c)
+    assert (cache.get("a"), cache.get("b"), cache.get("c")) == (a, None, c)
+    expired = DashboardCache(ttl_s=0)
+    expired.put("a", a)
+    assert expired.get("a") is None

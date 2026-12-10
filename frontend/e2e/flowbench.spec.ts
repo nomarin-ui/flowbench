@@ -354,7 +354,23 @@ test('9. dashboard: tiles, charts, highlights and data quality; click a bar to f
   await chip.getByRole('button').click()
   await expect(tile(page, 'Revenue').locator('.kpi-value')).toHaveText(before ?? '')
 
+  // A date range without data: every tile says so.
+  const filters = page.getByRole('region', { name: 'Filters' })
+  await filters.getByLabel('From').fill('2030-01-01')
+  await expect(tile(page, 'Revenue')).toContainText('No data for this filter')
+  await expect(card(page, 'Revenue by region')).toContainText('No data for this filter')
+  await shot(page, '9-dashboard-empty')
+  await filters.getByLabel('From').fill('')
+  await expect(tile(page, 'Revenue').locator('.kpi-value')).toHaveText(before ?? '')
+
+  // The URL keeps the workflow and the view: a reload comes back to this dashboard.
+  await expect(page).toHaveURL(/#workflow=revenue-dashboard&view=dashboard&step=board$/)
+  await page.reload()
+  await expect(dashboard.getByRole('heading', { name: 'Revenue', level: 1 })).toBeVisible()
+  await expect(tile(page, 'Revenue').locator('.kpi-value')).toHaveText(before ?? '')
+
   await viewButton(page, 'Workflow').click()
+  await expect(page).toHaveURL(/#workflow=revenue-dashboard$/)
   await expect(node(page, 'board')).toBeVisible()
 })
 

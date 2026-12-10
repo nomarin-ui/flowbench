@@ -153,7 +153,7 @@ export function Dashboard({ workflow, step, dashboards, onStep }: DashboardProps
           <Card
             title="Rows"
             note={
-              data?.table
+              data?.table && !data.table.error
                 ? `${formatValue(data.table.row_count, 'number', locale)} rows${data.table.truncated ? `, first ${formatValue(data.table.rows.length, 'number', locale)} shown` : ''}`
                 : undefined
             }
@@ -161,7 +161,7 @@ export function Dashboard({ workflow, step, dashboards, onStep }: DashboardProps
           >
             <TileState
               loading={!data && !error}
-              error={data ? null : error}
+              error={data ? (data.table?.error ?? null) : error}
               empty={data?.table !== null && data?.table?.row_count === 0}
             >
               {data?.table && <DataGrid result={asResult(data.table)} />}

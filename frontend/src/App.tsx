@@ -7,6 +7,7 @@ import { api, ApiError, type PlanOut, type TableOut, type WorkflowSummary } from
 import { Canvas } from './Canvas.tsx'
 import { ConfigPanel } from './ConfigPanel.tsx'
 import { Dashboard } from './Dashboard.tsx'
+import { readHash, writeHash } from './dashboard.ts'
 import { GettingStarted } from './GettingStarted.tsx'
 import { Palette } from './Palette.tsx'
 import { ResultPanel } from './ResultPanel.tsx'
@@ -52,8 +53,12 @@ function App() {
   const [tables, setTables] = useState<TableOut[] | null>(null)
   const [showHint, setShowHint] = useState(() => !hintDismissed())
   const [fitRequest, setFitRequest] = useState(0)
-  const [view, setView] = useState<'workflow' | 'dashboard'>('workflow')
-  const [dashboardStep, setDashboardStep] = useState<string | null>(null)
+  // The URL hash says which saved workflow is open and which view (and dashboard) is shown,
+  // so a reload or a shared link comes back to the same place.
+  const [fromHash] = useState(() => readHash(window.location.hash))
+  const [fileName, setFileName] = useState<string | null>(fromHash.workflow) // the saved file shown
+  const [view, setView] = useState<'workflow' | 'dashboard'>(fromHash.view)
+  const [dashboardStep, setDashboardStep] = useState<string | null>(fromHash.step)
   const previews = usePreviews()
 
   const change = useCallback((next: Workflow) => {
@@ -115,6 +120,21 @@ function App() {
     setDashboardStep(step ?? shownDashboard)
     setView('dashboard')
   }
+
+  useEffect(() => {
+    const hash = writeHash({
+      workflow: fileName,
+      view,
+      step: view === 'dashboard' ? (shownDashboard ?? dashboardStep) : null,
+    })
+    if (hash !== window.location.hash) {
+      window.history.replaceState(
+        null,
+        '',
+        hash || window.location.pathname + window.location.search,
+      )
+    }
+  }, [fileName, view, shownDashboard, dashboardStep])
 
   const selectedTool = selected ? workflow.steps[selected]?.tool : undefined
   const ports = toolInfo(selectedTool ?? '')?.ports ?? []
@@ -183,6 +203,8 @@ function App() {
   const newWorkflow = () => {
     if (!confirmDiscard()) return
     setWorkflow(emptyWorkflow())
+    setFileName(null)
+    setView('workflow')
     setDirty(false)
     select(null)
     setFitRequest((n) => n + 1)
@@ -190,17 +212,33 @@ function App() {
 
   const open = async (name: string) => {
     if (!name || !confirmDiscard()) return
+    await load(name)
+  }
+  const load = async (name: string) => {
     try {
       const loaded = await api.loadWorkflow(name)
       setWorkflow({ ...loaded, layout: loaded.layout ?? {} })
+      setFileName(name)
+      if (!Object.values(loaded.steps).some((step) => step.tool === 'dashboard')) {
+        setView('workflow')
+      }
       setDirty(false)
       select(null)
       setFitRequest((n) => n + 1)
       setNotice(`Opened ${name}`)
     } catch (error) {
       setNotice(error instanceof ApiError ? error.message : String(error))
+      setFileName(null)
+      setView('workflow')
     }
   }
+  // Open the workflow named in the URL, once (a ref, so StrictMode's second run doesn't).
+  const loadedFromHash = useRef(false)
+  useEffect(() => {
+    if (loadedFromHash.current || !fromHash.workflow) return
+    loadedFromHash.current = true
+    void load(fromHash.workflow)
+  })
 
   const dismissHint = () => {
     setShowHint(false)
@@ -218,6 +256,7 @@ function App() {
     }
     try {
       const result = await api.saveWorkflow(workflow)
+      setFileName(workflow.name)
       setDirty(false)
       setNotice(`Saved ${result.file}`)
       refreshList()

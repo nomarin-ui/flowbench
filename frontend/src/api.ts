@@ -122,7 +122,13 @@ export interface DashboardOut {
   period: PeriodOut | null
   kpis: KpiOut[]
   charts: ChartOut[]
-  table: { columns: ColumnOut[]; rows: unknown[][]; row_count: number; truncated: boolean } | null
+  table: {
+    columns: ColumnOut[]
+    rows: unknown[][]
+    row_count: number
+    truncated: boolean
+    error?: string | null
+  } | null
   filter_options: { column: string; values: unknown[]; more: boolean }[]
   date_range: [string, string] | null
   highlights: HighlightOut[]

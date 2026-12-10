@@ -13,6 +13,7 @@ day is the period's last day, otherwise the period before it.
 from __future__ import annotations
 
 import datetime as dt
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,7 +24,7 @@ from app.engine.compiler import build_query
 from app.engine.planner import Plan
 from app.engine.tools.dashboard_tool import DATES, Chart, DashboardPlan, Measure
 from app.engine.tools.summarize_tool import _aggregate
-from app.targets.base import Column, ExecutionTarget
+from app.targets.base import Column, ExecutionTarget, QueryError
 
 MAX_BARS = 20
 MAX_POINTS = 1000
@@ -62,6 +63,7 @@ class Kpi:
     current: Any = None  # latest complete period (None without a date)
     previous: Any = None
     change: float | None = None  # (current - previous) / |previous|
+    error: str | None = None  # this tile's query failed; the others still show
 
 
 @dataclass
@@ -75,6 +77,7 @@ class ChartData:
     format: str
     points: list[tuple[Any, Any]] = field(default_factory=list)
     total_categories: int | None = None  # bars: categories before keeping the top MAX_BARS
+    error: str | None = None
 
 
 @dataclass
@@ -83,6 +86,7 @@ class TableData:
     rows: list[tuple[Any, ...]]
     row_count: int
     truncated: bool
+    error: str | None = None
 
 
 @dataclass
@@ -214,24 +218,69 @@ def dashboard_data(
     timeout_s: float,
 ) -> DashboardData:
     """Everything the dashboard shows for these filters. ``overview`` adds what doesn't depend
-    on the filters: filter lists, the date range and the data-quality panel."""
+    on the filters: filter lists, the date range and the data-quality panel.
+
+    The tile, chart, table and overview queries run side by side, up to the target's
+    ``max_parallel``. A failing KPI, chart or table query is reported on that tile only."""
+    from app.engine.insights import chart_highlights, quality_of  # uses this module's helpers
+
     dash = dashboard_plan(plan, step)
     config = plan.checked.steps[step]
     sources = Sources(plan, step, dash, target, filters, timeout_s)
     data = DashboardData(step, getattr(config, "title", None), sources.names, dash.locale)
-    data.period = latest_period(sources)
-    data.kpis = kpis(sources, data.period)
-    data.charts = [chart_data(sources, chart) for chart in dash.charts]
-    if dash.table is not None:
-        data.table = table_data(sources, *dash.table, max_rows=max_rows)
-    from app.engine.insights import highlights, quality  # uses this module's helpers
-
-    data.highlights = highlights(sources, data)
-    if overview:
-        data.filter_options = [filter_options(sources, name) for name in dash.filters]
-        data.date_range = date_range(sources)
-        data.quality = quality(sources)
+    with ThreadPoolExecutor(max(1, getattr(target, "max_parallel", 1))) as pool:
+        data.period = latest_period(sources)  # the KPIs and highlights need it
+        data.kpis = [Kpi(m.label, m.function, m.column, m.format) for m in dash.kpis]
+        kpi_jobs = [
+            pool.submit(kpi_group, sources, data.period, index, data.kpis)
+            for index in sorted({m.source for m in dash.kpis})
+        ]
+        chart_jobs = [pool.submit(chart_data, sources, chart) for chart in dash.charts]
+        table_job = (
+            pool.submit(table_data, sources, *dash.table, max_rows=max_rows)
+            if dash.table is not None else None
+        )  # fmt: skip
+        if overview:
+            option_jobs = [pool.submit(filter_options, sources, name) for name in dash.filters]
+            range_job = pool.submit(date_range, sources)
+            today = dt.date.today()
+            quality_jobs = [
+                pool.submit(quality_of, sources, index, today) for index in range(len(sources.refs))
+            ]  # fmt: skip
+        for job in kpi_jobs:
+            job.result()
+        data.charts = [
+            or_error(job, lambda e, c=chart: failed_chart(c, e))
+            for job, chart in zip(chart_jobs, dash.charts, strict=True)
+        ]
+        highlight_jobs = [
+            pool.submit(chart_highlights, sources, chart_plan, chart, data.period)
+            for chart_plan, chart in zip(dash.charts, data.charts, strict=True)
+        ]
+        if table_job is not None:
+            types = {c.name: c for c in dash.inputs[dash.table[0]]}
+            columns = [types[name] for name in dash.table[1]]
+            data.table = or_error(table_job, lambda e: TableData(columns, [], 0, False, e))
+        data.highlights = [h for job in highlight_jobs for h in job.result()]
+        if overview:
+            data.filter_options = [job.result() for job in option_jobs]
+            data.date_range = range_job.result()
+            data.quality = [job.result() for job in quality_jobs]
     return data
+
+
+def or_error(job: Future, failed: Any) -> Any:
+    """The job's result; if its query failed, ``failed(message)`` instead."""
+    try:
+        return job.result()
+    except QueryError as exc:
+        return failed(str(exc))
+
+
+def failed_chart(chart: Chart, error: str) -> ChartData:
+    m = chart.measure
+    return ChartData(m.label, chart.type, chart.x, chart.x_type, m.function, m.column,
+                     m.format, error=error)  # fmt: skip
 
 
 # ---------------------------------------------------------------- periods
@@ -324,28 +373,43 @@ def change(current: Any, previous: Any) -> float | None:
 
 
 def kpis(sources: Sources, period: Period | None) -> list[Kpi]:
-    dash = sources.dash
-    results = [Kpi(m.label, m.function, m.column, m.format) for m in dash.kpis]
-    for index in sorted({m.source for m in dash.kpis}):
-        mine = [(i, m) for i, m in enumerate(dash.kpis) if m.source == index]
-        date = dash.date.get(index)
-        projections: list[exp.Expression] = []
-        for _, m in mine:
-            projections.append(measure_sql(m))
-            if period is not None and date is not None:
-                projections.append(measure_sql(m, in_period(date, period.start, period.end)))
-                projections.append(
-                    measure_sql(m, in_period(date, period.previous_start, period.start))
-                )
-        row = sources.run_one(sources.query(index, projections))
-        values = iter(row)
-        for i, _ in mine:
-            kpi = results[i]
-            kpi.value = next(values)
-            if period is not None and date is not None:
-                kpi.current, kpi.previous = next(values), next(values)
-                kpi.change = change(kpi.current, kpi.previous)
+    """All KPI tiles, one query per input (``dashboard_data`` runs the inputs side by side)."""
+    results = [Kpi(m.label, m.function, m.column, m.format) for m in sources.dash.kpis]
+    for index in sorted({m.source for m in sources.dash.kpis}):
+        kpi_group(sources, period, index, results)
     return results
+
+
+def kpi_group(sources: Sources, period: Period | None, index: int, results: list[Kpi]) -> None:
+    """Fill in the tiles that read from input ``index`` with one query; if it fails, each of
+    those tiles gets the error."""
+    dash = sources.dash
+    mine = [i for i, m in enumerate(dash.kpis) if m.source == index]
+    date = dash.date.get(index)
+    by_period = period is not None and date is not None
+    projections: list[exp.Expression] = []
+    for i in mine:
+        m = dash.kpis[i]
+        projections.append(measure_sql(m))
+        if by_period:
+            projections.append(measure_sql(m, in_period(date, period.start, period.end)))
+            projections.append(measure_sql(m, in_period(date, period.previous_start, period.start)))
+    projections.append(exp.Count(this=exp.Star()))
+    try:
+        row = sources.run_one(sources.query(index, projections))
+    except QueryError as exc:
+        for i in mine:
+            results[i].error = str(exc)
+        return
+    if row[-1] == 0:
+        return  # no rows for these filters: no value (not a count of 0)
+    values = iter(row)
+    for i in mine:
+        kpi = results[i]
+        kpi.value = next(values)
+        if by_period:
+            kpi.current, kpi.previous = next(values), next(values)
+            kpi.change = change(kpi.current, kpi.previous)
 
 
 # ---------------------------------------------------------------- charts

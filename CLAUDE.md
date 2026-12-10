@@ -182,6 +182,9 @@ overruled. The alternatives are listed in `docs/overnight-report.md`.
 | N12 | **Highlights** carry `rule` (shown as a tag: Top, Bottom, Mover, Stands out) and `why` (the rule and the numbers it compared, under "Why?"), and the sentence itself names the values. |
 | N13 | **Crossfilter:** a filter from clicking a chart applies to every tile and chart **except the chart on that same column**, which keeps showing all its bars (the chosen one marked ✓), so you can add or change values. |
 | N14 | **Tile states:** every KPI tile and chart shows its own *Loading…*, *No data for this filter*, or *Couldn't load: …* (the error of the request, or of that tile alone). The previous numbers stay visible, dimmed, while new ones load. |
+| N15 | **Parallel tile queries:** the execution target interface gets **`max_parallel`** (DuckDB: 4, each query has its own connection); `/api/dashboard` runs the KPI (one per input), chart, table, highlight and overview queries in a thread pool of that size. A failing KPI, chart or table query sets `error` on that tile only (HTTP 200); a failing period query still fails the request (500). With no rows for the filters, KPI values are empty (not 0). |
+| N16 | **Server cache** (in memory, per API process): the last **64** answers, kept at most **10 min**, keyed on the dashboard step and the steps feeding it (not the layout or unrelated steps), the filters, `overview` and the data files' modification times. Answers with a failed tile aren't kept. The browser keeps its own cache (50 answers) and waits **300 ms** after a filter change. |
+| N17 | **URL hash** `#workflow=<saved name>&view=dashboard&step=<board>`: a reload or shared link reopens the saved workflow (not unsaved edits) and the view. Only saved workflows get a name in the hash. |
 
 ## Notes and gotchas
 

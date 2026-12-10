@@ -185,6 +185,7 @@ class KpiOut(BaseModel):
     current: Any = Field(None, description="in the latest complete period (needs `date`)")
     previous: Any = Field(None, description="in the period before")
     change: float | None = Field(None, description="(current - previous) / |previous|")
+    error: str | None = Field(None, description="this tile's query failed (the others are fine)")
 
 
 class ChartOut(BaseModel):
@@ -197,6 +198,7 @@ class ChartOut(BaseModel):
     format: Literal["number", "currency", "percent"]
     points: list[tuple[Any, Any]] = Field(description="[x, y] pairs")
     total_categories: int | None = Field(None, description="bars: categories before the top 20")
+    error: str | None = Field(None, description="this tile's query failed (the others are fine)")
 
 
 class TableDataOut(BaseModel):
@@ -204,6 +206,7 @@ class TableDataOut(BaseModel):
     rows: list[list[Any]]
     row_count: int
     truncated: bool
+    error: str | None = Field(None, description="this tile's query failed (the others are fine)")
 
 
 class FilterOptionsOut(BaseModel):
@@ -258,13 +261,13 @@ def dashboard_out(data: DashboardData) -> DashboardOut:
         kpis=[
             KpiOut(label=k.label, function=k.function, column=k.column, format=k.format,
                    value=json_value(k.value), current=json_value(k.current),
-                   previous=json_value(k.previous), change=k.change)
+                   previous=json_value(k.previous), change=k.change, error=k.error)
             for k in data.kpis
         ],
         charts=[
             ChartOut(label=c.label, type=c.type, x=c.x, x_type=c.x_type, function=c.function,
                      column=c.column, format=c.format, total_categories=c.total_categories,
-                     points=[(json_value(x), json_value(y)) for x, y in c.points])
+                     points=[(json_value(x), json_value(y)) for x, y in c.points], error=c.error)
             for c in data.charts
         ],
         table=TableDataOut(
@@ -272,6 +275,7 @@ def dashboard_out(data: DashboardData) -> DashboardOut:
             rows=[[json_value(v) for v in row] for row in data.table.rows],
             row_count=data.table.row_count,
             truncated=data.table.truncated,
+            error=data.table.error,
         ) if data.table else None,
         filter_options=[
             FilterOptionsOut(column=f.column, values=[json_value(v) for v in f.values],

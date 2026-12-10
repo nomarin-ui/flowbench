@@ -63,6 +63,7 @@ class DuckDBTarget:
     """Runs queries in DuckDB against read-only attached database files."""
 
     dialect = "duckdb"
+    max_parallel = 4  # each call has its own connection; read-only files can be shared
 
     def __init__(self, databases: Mapping[str, Path], name: str = "local") -> None:
         """``databases`` maps a catalog name (e.g. ``demo``) to a DuckDB file.

@@ -52,7 +52,7 @@ from app.engine.dashboard import (
 )
 from app.engine.numbers import digits, format_change, format_value
 from app.engine.tools.dashboard_tool import DATES, NUMBERS
-from app.targets.base import Column
+from app.targets.base import Column, QueryError
 
 MIN_MOVE = 0.10
 ROBUST_Z = 3.5
@@ -123,17 +123,30 @@ class Highlight:
 
 
 def highlights(sources: Sources, data: DashboardData) -> list[Highlight]:
-    found: list[Highlight] = []
+    return [
+        h
+        for chart_plan, chart in zip(sources.dash.charts, data.charts, strict=True)
+        for h in chart_highlights(sources, chart_plan, chart, data.period)
+    ]
+
+
+def chart_highlights(  # noqa: ANN001 (chart_plan: a dashboard_tool.Chart)
+    sources: Sources, chart_plan, chart: ChartData, period: Period | None
+) -> list[Highlight]:
+    """The highlights of one chart; none if its query failed."""
     locale = sources.dash.locale
-    for chart_plan, chart in zip(sources.dash.charts, data.charts, strict=True):
-        if chart.type == "bar" and chart.x_type not in DATES:
-            found += top_and_bottom(chart, locale)
-            mover = biggest_mover(sources, chart_plan, chart, data.period)
-            if mover:
-                found.append(mover)
-        elif chart.x_type in DATES:
-            found += stand_out_periods(chart, sources.dash.period, locale)
-    return found
+    if chart.error is not None:
+        return []
+    if chart.type == "bar" and chart.x_type not in DATES:
+        found = top_and_bottom(chart, locale)
+        try:
+            mover = biggest_mover(sources, chart_plan, chart, period)
+        except QueryError:
+            mover = None  # the chart itself is fine; just leave the mover out
+        return [*found, mover] if mover else found
+    if chart.x_type in DATES:
+        return stand_out_periods(chart, sources.dash.period, locale)
+    return []
 
 
 def chart_name(chart: ChartData) -> str:
@@ -243,6 +256,7 @@ def is_id(column: str) -> bool:
 
 
 def quality(sources: Sources, today: dt.date | None = None) -> list[QualityReport]:
+    """The data-quality report per input (``dashboard_data`` runs the inputs side by side)."""
     today = today or dt.date.today()
     return [
         quality_of(sources, index, today) for index in range(len(sources.refs))
