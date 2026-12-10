@@ -50,9 +50,24 @@ def test_orders_stay_in_date_range_and_reference_valid_keys(tables: demo_data.Ta
         assert store_id in store_ids
 
 
-def test_no_order_before_its_customers_signup(tables: demo_data.Tables) -> None:
+def test_only_the_planted_orders_come_before_the_customers_signup(
+    tables: demo_data.Tables,
+) -> None:
     signup = {c[0]: c[5] for c in tables["customers"]}
-    assert all(o[3] >= signup[o[1]] for o in tables["orders"])
+    early = [o for o in tables["orders"] if o[3] < signup[o[1]]]
+    customers = {o[1] for o in early}
+    assert len(customers) == max(2, round(15 * SCALE))
+    # Exactly the first order(s) of each planted customer: the signup is the next day.
+    for customer_id in customers:
+        days = {o[3] for o in early if o[1] == customer_id}
+        assert days == {signup[customer_id] - timedelta(days=1)}
+
+
+def test_full_scale_has_about_15_orders_before_signup() -> None:
+    tables = generate(seed=42, scale=1.0)
+    signup = {c[0]: c[5] for c in tables["customers"]}
+    early = sum(1 for o in tables["orders"] if o[3] < signup[o[1]])
+    assert 15 <= early <= 20
 
 
 def test_orders_use_a_duplicate_id_only_after_its_signup() -> None:
@@ -115,6 +130,9 @@ def test_data_quality_problems_are_present(tables: demo_data.Tables) -> None:
     lines = tables["order_lines"]
     assert any(line[5] > Decimal("1") for line in lines), "a discount above 100%"
     assert any(line[3] < 0 for line in lines), "a negative quantity"
+
+    signup = {c[0]: c[5] for c in customers}
+    assert any(o[3] < signup[o[1]] for o in tables["orders"]), "an order before the signup"
 
 
 def test_write_duckdb_creates_demo_sales_tables(tables: demo_data.Tables, tmp_path) -> None:

@@ -31,7 +31,8 @@ This generates `data/demo.duckdb` (about 5 seconds): a made-up retail company wi
 readable in workflows as `demo.sales.<table>` (customers, products, stores, orders, order_lines,
 returns, campaigns). The data is the same on every run (fixed seed). It has seasonality, a
 holiday peak, a struggling region (East) and one campaign that works, plus some deliberate
-data-quality problems (missing regions, duplicate customers, a few odd order lines). Options:
+data-quality problems (missing regions, duplicate customers, a few odd order lines, about
+15 orders placed before the customer signed up). Options:
 `npm run demo-data -- --seed 7 --scale 0.1`.
 
 ## Run locally

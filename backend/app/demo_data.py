@@ -13,6 +13,8 @@ Deliberate data-quality problems for the profiling features:
 - about 2% of customers have no region
 - about 1% duplicate customers (same name and email, different customer_id)
 - a few odd order lines: discount above 100% and negative quantities
+- about 15 orders placed before the customer signed up (the customer's signup date is a day
+  after their first order)
 
 Run: ``python -m app.demo_data [--seed 42] [--scale 1.0] [--out PATH]``
 """
@@ -133,6 +135,8 @@ def generate(seed: int = DEFAULT_SEED, scale: float = 1.0) -> Tables:
     orders = _orders(rng, scale, customers, true_region, duplicate_of, stores)
     order_lines = _order_lines(rng, orders, products, scale)
     returns = _returns(rng, orders, order_lines, scale)
+    # A separate generator, so the planted problem doesn't change any other value.
+    customers = _plant_early_orders(random.Random(seed + 1), customers, orders, duplicate_of, scale)
     return {
         "customers": customers,
         "products": products,
@@ -291,6 +295,27 @@ def _orders(
             status = "completed"
         rows.append((order_id, customer_id, store_id, day, status))
     return rows
+
+
+def _plant_early_orders(
+    rng: random.Random,
+    customers: list[tuple],
+    orders: list[tuple],
+    duplicate_of: dict[int, int],
+    scale: float,
+) -> list[tuple]:
+    """Data-quality: move a few customers' signup to the day after their first order, so that
+    order comes before the signup (about 15 orders at scale 1)."""
+    first_order: dict[int, date] = {}
+    for _, customer_id, _, day, _ in orders:  # orders are sorted by day
+        first_order.setdefault(customer_id, day)
+    duplicates = set(duplicate_of) | set(duplicate_of.values())
+    candidates = sorted(c for c in first_order if c not in duplicates)
+    chosen = set(rng.sample(candidates, max(2, round(15 * scale))))
+    return [
+        (*row[:5], first_order[row[0]] + timedelta(days=1)) if row[0] in chosen else row
+        for row in customers
+    ]
 
 
 def _order_lines(
