@@ -12,6 +12,7 @@ import type { EChartsCoreOption } from 'echarts/core'
 import type {
   Band,
   Dimension,
+  InputQualityOut,
   QualityCellOut,
   QualityIssueOut,
   QualityReportOut,
@@ -19,6 +20,27 @@ import type {
   Severity,
 } from './api.ts'
 import { digits, formatValue } from './numbers.ts'
+
+/**
+ * The input to show for the one the user chose. Right after adding, undoing or removing a fix
+ * step, `chosen` is a name the last report (still shown while the new one loads) doesn't have
+ * yet, or no longer has: then the input of the same fix chain, so the section doesn't jump to
+ * another input. `rootOf` gives the step a chain fixes, in the current workflow.
+ */
+export function pickInput(
+  inputs: InputQualityOut[],
+  chosen: string | null,
+  rootOf: (ref: string) => string,
+): InputQualityOut | null {
+  const exact = inputs.find((i) => i.input === chosen)
+  if (exact || chosen === null) return exact ?? inputs[0] ?? null
+  const root = rootOf(chosen)
+  const sameChain = inputs.find((i) => {
+    const chain = [i.input, i.before?.step, ...i.fixes]
+    return chain.includes(chosen) || chain.includes(root)
+  })
+  return sameChain ?? inputs[0] ?? null
+}
 
 export const ALL_COLUMNS = '*'
 export const DIMENSIONS: Dimension[] = ['completeness', 'uniqueness', 'validity', 'consistency']
